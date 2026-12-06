@@ -1,0 +1,269 @@
+using System.Runtime.InteropServices;
+
+namespace CrispShot;
+
+internal static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        TryEnablePerMonitorDpiAwareness();
+        ApplicationConfiguration.Initialize();
+        Application.Run(new TrayApplicationContext());
+    }
+
+    private static void TryEnablePerMonitorDpiAwareness()
+    {
+        try
+        {
+            // PerMonitorV2 (-4). Do this before any window/WinForms init to avoid scaled-coordinate mismatches.
+            var pmv2 = new IntPtr(-4);
+            if (SetProcessDpiAwarenessContext(pmv2)) return;
+        }
+        catch { }
+
+        try { Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); } catch { }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+}
+
+internal sealed class TrayApplicationContext : ApplicationContext
+{
+    private readonly NotifyIcon _tray;
+    private readonly HotkeyManager _hotkeys;
+    private AppSettings _settings;
+    private OverlayForm? _overlay;
+    private readonly SynchronizationContext? _ui;
+    private readonly Icon _appIcon;
+
+    public TrayApplicationContext()
+    {
+        _ui = SynchronizationContext.Current;
+        _settings = SettingsStore.Load();
+        _hotkeys = new HotkeyManager();
+        _hotkeys.HotkeyPressed += (_, _) => StartCapture();
+        _appIcon = AppIconFactory.Create();
+
+        var menu = new ContextMenuStrip();
+        var captureItem = new ToolStripMenuItem("Screenshot aufnehmen", null, (_, _) => StartCapture());
+        captureItem.Font = new Font(captureItem.Font, FontStyle.Bold);
+        var hotkeyItem = new ToolStripMenuItem("Einstellungen...", null, (_, _) => ShowSettings());
+        var exitItem = new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp());
+        menu.Items.Add(captureItem);
+        menu.Items.Add(hotkeyItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(exitItem);
+
+        _tray = new NotifyIcon
+        {
+            Icon = _appIcon,
+            Text = "CrispShot - Screenshot",
+            Visible = true,
+            ContextMenuStrip = menu
+        };
+        _tray.DoubleClick += (_, _) => StartCapture();
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) StartCapture(); };
+
+        // Apply autostart setting on startup (best effort, keeps registry in sync with setting).
+        try { AutoStartManager.Apply(_settings.AutoStart); } catch { /* best effort */ }
+
+        // Register default/saved hotkey on startup
+        if (!_hotkeys.Register(_settings.Hotkey, out var error))
+        {
+            _tray.ShowBalloonTip(5000, "CrispShot - Hotkey nicht verfügbar",
+                error + "\n\nDie App läuft weiter im Tray. Über \"Einstellungen...\" können Sie eine andere Kombination wählen.",
+                ToolTipIcon.Warning);
+            MessageBox.Show(error + "\n\nDie App läuft weiter im System-Tray. Sie können über das Tray-Menü eine andere Kombination festlegen.",
+                "CrispShot - Hotkey nicht verfügbar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        else
+        {
+            _tray.ShowBalloonTip(2500, "CrispShot",
+                $"Bereit. Hotkey: {_settings.Hotkey.DisplayString()} (per Tray änderbar).",
+                ToolTipIcon.Info);
+        }
+    }
+
+    private void StartCapture()
+    {
+        if (_ui != null && SynchronizationContext.Current != _ui)
+        {
+            _ui.Post(_ => StartCapture(), null);
+            return;
+        }
+
+        if (_overlay != null && !_overlay.IsDisposed)
+        {
+            _overlay.ForceToForeground();
+            return;
+        }
+
+        Bitmap? screenshot = null;
+        try
+        {
+            // Capture the screen immediately, before showing the overlay, while the active
+            // fullscreen/borderless window is still visible and unchanged.
+            screenshot = OverlayForm.CaptureVirtualScreen(out var bounds);
+
+            _overlay = new OverlayForm(screenshot, bounds, _settings, ShowNotification, _appIcon);
+            screenshot = null; // ownership transferred to overlay
+            _overlay.FormClosed += (_, _) => _overlay = null;
+            _overlay.Show();
+            _overlay.ForceToForeground();
+        }
+        catch (Exception ex)
+        {
+            screenshot?.Dispose();
+            _overlay = null;
+            MessageBox.Show("Screenshot-Overlay konnte nicht gestartet werden:\n" + ex.Message,
+                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ShowSettings()
+    {
+        using var dlg = new HotkeySettingsForm(_settings);
+        if (dlg.ShowDialog() != DialogResult.OK) return;
+
+        var next = dlg.UpdatedSettings;
+        if (!_hotkeys.Register(next.Hotkey, out var error))
+        {
+            MessageBox.Show(error, "Hotkey konnte nicht registriert werden", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (!_hotkeys.IsRegistered)
+            {
+                if (!_hotkeys.Register(_settings.Hotkey, out _))
+                {
+                    _tray.ShowBalloonTip(4000, "CrispShot", "Kein Hotkey aktiv. Bitte über das Tray-Menü einen neuen Hotkey festlegen.", ToolTipIcon.Warning);
+                }
+            }
+            return;
+        }
+
+        try
+        {
+            AutoStartManager.Apply(next.AutoStart);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Autostart konnte nicht aktualisiert werden:\n" + ex.Message,
+                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        _settings = next;
+        try
+        {
+            SettingsStore.Save(_settings);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Einstellungen wurden angewendet, konnten aber nicht gespeichert werden:\n" + ex.Message,
+                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        _tray.ShowBalloonTip(2000, "CrispShot", $"Einstellungen gespeichert. Hotkey: {_settings.Hotkey.DisplayString()}", ToolTipIcon.Info);
+    }
+
+    private void ShowNotification(string message)
+    {
+        if (_ui != null && SynchronizationContext.Current != _ui)
+        {
+            _ui.Post(_ => ShowNotification(message), null);
+            return;
+        }
+
+        try
+        {
+            _tray.ShowBalloonTip(2200, "CrispShot", message, ToolTipIcon.Info);
+        }
+        catch { /* non-critical */ }
+    }
+
+    private void ExitApp()
+    {
+        _hotkeys.Dispose();
+        _tray.Visible = false;
+        _tray.Dispose();
+        _appIcon.Dispose();
+        if (_overlay != null && !_overlay.IsDisposed) _overlay.Close();
+        ExitThread();
+    }
+}
+
+internal static class AppIconFactory
+{
+    public static Icon Create()
+    {
+        // Multi-size icon via a simple 32x32 bitmap (sharp enough for tray; WinForms scales).
+        // Also used as form icon.
+        using var bmp = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+
+            // Dark rounded square background
+            using var bgBrush = new SolidBrush(Color.FromArgb(32, 32, 36));
+            FillRoundRect(g, bgBrush, new Rectangle(1, 1, 30, 30), 8);
+
+            // Accent border
+            using var borderPen = new Pen(Color.FromArgb(90, 170, 255), 1.6f);
+            DrawRoundRect(g, borderPen, new Rectangle(2, 2, 27, 27), 7);
+
+            // Selection corners (snipping marks)
+            using var markPen = new Pen(Color.White, 1.8f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
+            // top-left
+            g.DrawLine(markPen, 8, 12, 8, 8); g.DrawLine(markPen, 8, 8, 12, 8);
+            // top-right
+            g.DrawLine(markPen, 20, 8, 24, 8); g.DrawLine(markPen, 24, 8, 24, 12);
+            // bottom-left
+            g.DrawLine(markPen, 8, 20, 8, 24); g.DrawLine(markPen, 8, 24, 12, 24);
+            // bottom-right
+            g.DrawLine(markPen, 20, 24, 24, 24); g.DrawLine(markPen, 24, 24, 24, 20);
+
+            // Small accent cut line
+            using var accent = new Pen(Color.FromArgb(90, 170, 255), 1.5f);
+            g.DrawLine(accent, 11, 16, 21, 16);
+        }
+
+        IntPtr hIcon = bmp.GetHicon();
+        try
+        {
+            using var tmp = Icon.FromHandle(hIcon);
+            return (Icon)tmp.Clone();
+        }
+        finally
+        {
+            DestroyIcon(hIcon);
+        }
+    }
+
+    private static void FillRoundRect(Graphics g, Brush brush, Rectangle r, int radius)
+    {
+        using var path = RoundRectPath(r, radius);
+        g.FillPath(brush, path);
+    }
+
+    private static void DrawRoundRect(Graphics g, Pen pen, Rectangle r, int radius)
+    {
+        using var path = RoundRectPath(r, radius);
+        g.DrawPath(pen, path);
+    }
+
+    private static System.Drawing.Drawing2D.GraphicsPath RoundRectPath(Rectangle r, int radius)
+    {
+        int d = radius * 2;
+        var path = new System.Drawing.Drawing2D.GraphicsPath();
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+}
+

@@ -1,0 +1,215 @@
+namespace CrispShot;
+
+public sealed class HotkeySettingsForm : Form
+{
+    private readonly TextBox _hotkeyInput;
+    private readonly Label _status;
+    private readonly Button _save;
+    private readonly TextBox _folderInput;
+    private readonly CheckBox _autoStart;
+    private readonly CheckBox _showEditor;
+    private HotkeySetting _pendingHotkey;
+
+    public AppSettings UpdatedSettings { get; private set; }
+
+    public HotkeySettingsForm(AppSettings current)
+    {
+        _pendingHotkey = current.Hotkey.Clone();
+        UpdatedSettings = new AppSettings
+        {
+            Hotkey = current.Hotkey.Clone(),
+            SaveFolder = current.SaveFolder,
+            AutoStart = current.AutoStart,
+            QuickCopyMode = current.QuickCopyMode
+        };
+
+        Text = "Einstellungen - CrispShot";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(520, 360);
+        KeyPreview = true;
+
+        var hotkeyLabel = new Label
+        {
+            Text = "Tastenkombination (Klick ins Feld, dann Tasten drücken):",
+            AutoSize = false,
+            Location = new Point(16, 14),
+            Size = new Size(488, 20)
+        };
+
+        _hotkeyInput = new TextBox
+        {
+            Location = new Point(16, 38),
+            Size = new Size(488, 28),
+            ReadOnly = true,
+            Text = _pendingHotkey.DisplayString(),
+            Font = new Font("Segoe UI", 11f)
+        };
+
+        _status = new Label
+        {
+            Text = $"Aktuell: {_pendingHotkey.DisplayString()}",
+            AutoSize = false,
+            Location = new Point(16, 70),
+            Size = new Size(488, 20),
+            ForeColor = Color.DimGray
+        };
+
+        var folderLabel = new Label
+        {
+            Text = "Standard-Speicherordner für Screenshots:",
+            AutoSize = false,
+            Location = new Point(16, 104),
+            Size = new Size(488, 20)
+        };
+
+        _folderInput = new TextBox
+        {
+            Location = new Point(16, 128),
+            Size = new Size(390, 26),
+            Text = current.ResolveSaveFolder(),
+            Font = new Font("Segoe UI", 9.5f)
+        };
+
+        var browse = new Button
+        {
+            Text = "Durchsuchen...",
+            Location = new Point(414, 126),
+            Size = new Size(90, 28)
+        };
+        browse.Click += (_, _) => BrowseFolder();
+
+        _showEditor = new CheckBox
+        {
+            Text = "Editor-Leiste nach Auswahl anzeigen (empfohlen)",
+            Location = new Point(16, 176),
+            Size = new Size(488, 24),
+            Checked = !current.QuickCopyMode
+        };
+
+        var quickHint = new Label
+        {
+            Text = "Wenn deaktiviert, wird die Auswahl sofort in die Zwischenablage kopiert (Schnell-Modus).",
+            AutoSize = false,
+            Location = new Point(34, 198),
+            Size = new Size(470, 34),
+            ForeColor = Color.DimGray
+        };
+
+        _autoStart = new CheckBox
+        {
+            Text = "Mit Windows starten (Autostart)",
+            Location = new Point(16, 236),
+            Size = new Size(488, 24),
+            Checked = current.AutoStart
+        };
+
+        _save = new Button { Text = "Speichern", Location = new Point(330, 300), Size = new Size(86, 32) };
+        var cancel = new Button { Text = "Abbrechen", Location = new Point(422, 300), Size = new Size(82, 32), DialogResult = DialogResult.Cancel };
+
+        _save.Click += (_, _) => SaveAndClose();
+
+        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, _showEditor, quickHint, _autoStart, _save, cancel]);
+        AcceptButton = _save;
+        CancelButton = cancel;
+    }
+
+    private void BrowseFolder()
+    {
+        using var dlg = new FolderBrowserDialog
+        {
+            Description = "Screenshot-Ordner auswählen",
+            UseDescriptionForTitle = true,
+            SelectedPath = Directory.Exists(_folderInput.Text) ? _folderInput.Text : AppSettings.DefaultSaveFolder(),
+            ShowNewFolderButton = true
+        };
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            _folderInput.Text = dlg.SelectedPath;
+    }
+
+    private void SaveAndClose()
+    {
+        if (!_pendingHotkey.IsValid)
+        {
+            MessageBox.Show(this,
+                "Bitte eine gültige Tastenkombination wählen (mindestens ein Modifier wie Ctrl/Alt/Shift/Win und eine Taste).",
+                "Ungültiger Hotkey", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        string folder = _folderInput.Text.Trim();
+        if (string.IsNullOrWhiteSpace(folder))
+            folder = AppSettings.DefaultSaveFolder();
+
+        UpdatedSettings = new AppSettings
+        {
+            Hotkey = _pendingHotkey.Clone(),
+            SaveFolder = folder,
+            AutoStart = _autoStart.Checked,
+            QuickCopyMode = !_showEditor.Checked
+        };
+
+        DialogResult = DialogResult.OK;
+        Close();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        // Only capture hotkeys when the hotkey input is focused (avoids breaking folder text input).
+        if (!_hotkeyInput.Focused)
+        {
+            base.OnKeyDown(e);
+            return;
+        }
+
+        var key = e.KeyCode == Keys.None ? e.KeyData & Keys.KeyCode : e.KeyCode;
+        bool win = (GetAsyncKeyState((int)Keys.LWin) & 0x8000) != 0 || (GetAsyncKeyState((int)Keys.RWin) & 0x8000) != 0;
+
+        // Plain Escape cancels dialog; Escape with modifiers can be chosen as hotkey.
+        if (key == Keys.Escape && !e.Control && !e.Alt && !e.Shift && !win)
+        {
+            base.OnKeyDown(e);
+            DialogResult = DialogResult.Cancel;
+            Close();
+            return;
+        }
+
+        base.OnKeyDown(e);
+        e.SuppressKeyPress = true;
+        e.Handled = true;
+
+        // Ignore pure modifier presses
+        if (HotkeySetting.IsModifierKey(key))
+        {
+            var preview = new HotkeySetting { Ctrl = e.Control, Alt = e.Alt, Shift = e.Shift, Win = win, Key = Keys.None };
+            _hotkeyInput.Text = (preview.Ctrl || preview.Alt || preview.Shift || preview.Win)
+                ? string.Join(" + ", new[] { preview.Ctrl ? "Ctrl" : null, preview.Alt ? "Alt" : null, preview.Shift ? "Shift" : null, preview.Win ? "Win" : null }.Where(x => x != null)) + " + ..."
+                : "Tastenkombination drücken...";
+            return;
+        }
+
+        var next = new HotkeySetting { Ctrl = e.Control, Alt = e.Alt, Shift = e.Shift, Win = win, Key = key };
+        _pendingHotkey = next;
+        _hotkeyInput.Text = next.DisplayString();
+        _status.Text = next.IsValid ? "Bereit zum Speichern." : "Bitte mindestens einen Modifier wählen (Ctrl/Alt/Shift/Win).";
+        _status.ForeColor = next.IsValid ? Color.DarkGreen : Color.DarkOrange;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+}
+
+internal static class HotkeySettingExtensions
+{
+    public static HotkeySetting Clone(this HotkeySetting s) => new()
+    {
+        Ctrl = s.Ctrl,
+        Alt = s.Alt,
+        Shift = s.Shift,
+        Win = s.Win,
+        Key = s.Key
+    };
+}
+

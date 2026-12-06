@@ -1,0 +1,25 @@
+## Build outputs
+bin/
+obj/
+out/
+publish/
+
+## Visual Studio / IDE
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.idea/
+.vscode/
+
+## OS / temp
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
+*.tmp
+
+## NuGet
+*.nupkg
+packages/
