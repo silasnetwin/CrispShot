@@ -100,6 +100,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private ContextMenuStrip BuildMenu()
     {
         return TrayMenu.Create(
+            new TrayHeaderItem("CrispShot", "v1.0"),
+            TrayMenu.Separator(),
             new TrayMenuItem("Screenshot aufnehmen", StartCapture, shortcutHint: TrayMenu.FormatShortcut(_settings.Hotkey.DisplayString())),
             new TrayMenuItem("Screenshot-Ordner öffnen", OpenSaveFolder),
             TrayMenu.Separator(),
