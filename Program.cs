@@ -6,6 +6,22 @@ internal static class Program
 {
     private static System.Threading.Mutex? _singleInstanceMutex;
 
+    [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern int SetPreferredAppMode(int preferredAppMode);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern void FlushMenuThemes();
+
+    internal static void EnableNativeDarkMenus()
+    {
+        try
+        {
+            SetPreferredAppMode(2); // ForceDark
+            FlushMenuThemes();
+        }
+        catch { }
+    }
+
     [STAThread]
     static void Main()
     {
@@ -23,6 +39,7 @@ internal static class Program
         {
             TryEnablePerMonitorDpiAwareness();
             ApplicationConfiguration.Initialize();
+            EnableNativeDarkMenus();
             Application.Run(new TrayApplicationContext());
         }
         finally
@@ -99,14 +116,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private ContextMenuStrip BuildMenu()
     {
-        return TrayMenu.Create(
-            new TrayMenuItem("Screenshot aufnehmen", StartCapture, shortcutHint: TrayMenu.FormatShortcut(_settings.Hotkey.DisplayString())),
-            new TrayMenuItem("Screenshot-Ordner öffnen", OpenSaveFolder),
-            TrayMenu.Separator(),
-            new TrayMenuItem("Einstellungen...", ShowSettings),
-            TrayMenu.Separator(),
-            new TrayMenuItem("Beenden", ExitApp)
-        );
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            RenderMode = ToolStripRenderMode.System
+        };
+
+        menu.Items.Add(new ToolStripMenuItem("Screenshot aufnehmen", null, (_, _) => StartCapture()));
+        menu.Items.Add(new ToolStripMenuItem("Screenshot-Ordner öffnen", null, (_, _) => OpenSaveFolder()));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Einstellungen...", null, (_, _) => ShowSettings()));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
+
+        return menu;
     }
 
     private static Icon LoadTrayIcon()
