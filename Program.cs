@@ -1,15 +1,36 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace CrispShot;
 
 internal static class Program
 {
+    private static System.Threading.Mutex? _singleInstanceMutex;
+
     [STAThread]
     static void Main()
     {
-        TryEnablePerMonitorDpiAwareness();
-        ApplicationConfiguration.Initialize();
-        Application.Run(new TrayApplicationContext());
+        bool createdNew = false;
+        _singleInstanceMutex = new System.Threading.Mutex(initiallyOwned: true, name: @"Local\CrispShot.SingleInstance", createdNew: out createdNew);
+        if (!createdNew)
+        {
+            MessageBox.Show("CrispShot läuft bereits im System-Tray.", "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+            return;
+        }
+
+        try
+        {
+            TryEnablePerMonitorDpiAwareness();
+            ApplicationConfiguration.Initialize();
+            Application.Run(new TrayApplicationContext());
+        }
+        finally
+        {
+            try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+        }
     }
 
     private static void TryEnablePerMonitorDpiAwareness()
@@ -50,9 +71,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var captureItem = new ToolStripMenuItem("Screenshot aufnehmen", null, (_, _) => StartCapture());
         captureItem.Font = new Font(captureItem.Font, FontStyle.Bold);
         var hotkeyItem = new ToolStripMenuItem("Einstellungen...", null, (_, _) => ShowSettings());
+        var openFolderItem = new ToolStripMenuItem("Screenshot-Ordner öffnen", null, (_, _) => OpenSaveFolder());
         var exitItem = new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp());
         menu.Items.Add(captureItem);
         menu.Items.Add(hotkeyItem);
+        menu.Items.Add(openFolderItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
 
@@ -178,6 +201,25 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _tray.ShowBalloonTip(2200, "CrispShot", message, ToolTipIcon.Info);
         }
         catch { /* non-critical */ }
+    }
+
+    private void OpenSaveFolder()
+    {
+        try
+        {
+            string folder = _settings.ResolveSaveFolder();
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = folder,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Ordner konnte nicht geöffnet werden:\n" + ex.Message,
+                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void ExitApp()

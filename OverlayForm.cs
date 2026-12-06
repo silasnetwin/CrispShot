@@ -305,6 +305,7 @@ public sealed class OverlayForm : Form
         {
             if (keyData == (Keys.Control | Keys.Z)) { Undo(); return true; }
             if (keyData == (Keys.Control | Keys.S)) { SaveToFile(); return true; }
+            if (keyData == (Keys.Control | Keys.C)) { ConfirmSelection(); return true; }
             if (keyData == Keys.Enter) { ConfirmSelection(); return true; }
             if (keyData == Keys.P) { _activeTool = EditorTool.Pen; Invalidate(); return true; }
             if (keyData == Keys.A) { _activeTool = EditorTool.Arrow; Invalidate(); return true; }
@@ -841,13 +842,13 @@ public sealed class OverlayForm : Form
         cx += sep - pad;
 
         // Undo / Save / OCR / Copy
-        cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig", Undo, Color.FromArgb(70, 70, 74));
+        cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig (Strg+Z)", Undo, Color.FromArgb(70, 70, 74));
         cx += pad;
-        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern", SaveToFile, Color.FromArgb(70, 70, 74));
+        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern (Strg+S)", SaveToFile, Color.FromArgb(70, 70, 74));
         cx += pad;
         cx = DrawActionButton(g, cx, y, btn, "OCR", "Text kopieren (OCR)", () => _ = RunOcrAsync(), _ocrBusy ? Color.FromArgb(90, 90, 40) : Color.FromArgb(70, 70, 74));
         cx += pad;
-        DrawActionButton(g, cx, y, btn, "✓", "Kopieren", ConfirmSelection, Color.FromArgb(55, 140, 90));
+        DrawActionButton(g, cx, y, btn, "✓", "Kopieren (Enter / Strg+C)", ConfirmSelection, Color.FromArgb(55, 140, 90));
 
         DrawHoverTooltip(g);
     }
@@ -1862,14 +1863,16 @@ public sealed class OverlayForm : Form
             result = RenderResult();
             string folder = _settings.ResolveSaveFolder();
             Directory.CreateDirectory(folder);
-            string fileName = $"Screenshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png";
-            string path = Path.Combine(folder, fileName);
+
+            string timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+            string path = Path.Combine(folder, $"Screenshot_{timestamp}.png");
             int i = 1;
             while (File.Exists(path))
             {
-                path = Path.Combine(folder, $"Screenshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{i}.png");
+                path = Path.Combine(folder, $"Screenshot_{timestamp}_{i}.png");
                 i++;
             }
+
             result.Save(path, ImageFormat.Png);
             _notify?.Invoke($"Screenshot gespeichert: {Path.GetFileName(path)}");
             CloseImmediately();

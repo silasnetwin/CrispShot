@@ -5,7 +5,7 @@
 <h1 align="center">CrispShot</h1>
 
 <p align="center">
-  <strong>Lightweight, ultra-fast Windows 11 screen capture, annotation &amp; offline OCR utility.</strong>
+  <strong>A fast, lightweight screenshot tool for Windows with built-in annotation and offline OCR.</strong>
 </p>
 
 <p align="center">
@@ -13,75 +13,104 @@
   <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows11&logoColor=white" alt="Windows 10/11"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2ea44f" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/OCR-Offline%20(Windows%20Media%20OCR)-0B7285" alt="Offline OCR">
-  <img src="https://img.shields.io/badge/Memory-~20%20MB-111827" alt="Memory Footprint ~20 MB">
-  <img src="https://img.shields.io/badge/Release-v1.0.0-f97316" alt="v1.0.0">
+  <img src="https://img.shields.io/badge/App-Tray--first-111827" alt="Tray first">
 </p>
 
 <p align="center">
-  CrispShot is a clean-room, native Windows screenshot tool built for speed: capture instantly, annotate clearly, extract text offline, and get back to work.
+  CrispShot is a native Windows screenshot utility built with .NET and WinForms.<br>
+  It stays in the system tray, opens instantly with a global hotkey, and gives you a clean capture-to-clipboard workflow without unnecessary overhead.
+</p>
+
+<p align="center">
+  <sub>Fork of <a href="https://github.com/silasnetwin/CrispShot">silasnetwin/CrispShot</a>.</sub>
 </p>
 
 ---
 
-## Why CrispShot
+## Why CrispShot?
 
-The built-in Windows Snipping Tool is convenient, but it can feel heavy for a workflow that lives on hotkeys. CrispShot stays in the tray, opens fast, and keeps the capture-to-clipboard loop tight.
+CrispShot is designed for people who take screenshots often and want the process to feel immediate:
 
-|  | CrispShot | Windows Snipping Tool |
-|---|---:|---:|
-| **Memory footprint** | ~20 MB | Typically higher / varies by session |
-| **Startup** | Instant tray app, hotkey-ready | Heavier app startup |
-| **Capture workflow** | Global hotkey → select → annotate/copy/save | Built-in, but less focused for power workflow |
-| **Annotation** | Live editor canvas with resize handles | Basic annotation |
-| **OCR** | Offline via `Windows.Media.Ocr` | Depends on Windows version/features |
-| **Privacy** | Local/offline processing | Local, but feature set varies |
-| **Customization** | Custom hotkey, save folder, autostart, editor/quick-copy mode | Limited |
+- **No heavy editor** - capture, mark up, and export in one flow
+- **Always ready** - lives in the tray with a global hotkey
+- **Local-first** - screenshots and OCR stay on your machine
+- **Simple by default** - quick copy mode for one-step captures, editor mode when you need tools
 
 ## Features
 
-| Area | What you get |
-|---|---|
-| **Capture modes** | 4 capture modes designed for real workflows: region, window-focused selection, full-screen, and quick clipboard capture. |
-| **Selection & editing** | Precision selection overlay with **8-point resize handles** for pixel-accurate adjustments before export. |
-| **Annotation canvas** | Live canvas editing with smooth interactions (no box-flicker text workflow) for clean markups. |
-| **Smart Pixelate** | Pixelate/censor sensitive content quickly for sharing screenshots safely. |
-| **Offline OCR** | Extract text locally using **Windows.Media.Ocr** (no cloud upload, no API key). |
-| **Global hotkey** | Customizable hotkey, including **`Win + Shift + S`** or your own combo. |
-| **Fast UX** | Polished ~100 ms cubic-ease-out animations for a responsive, native feel. |
-| **Tray-first** | Runs quietly in the system tray with a minimal memory footprint (~20 MB). |
-| **Output options** | Copy to clipboard, save to a custom folder, or keep an editor-first workflow. |
-| **Windows 11 ready** | Native .NET WinForms app with per-monitor DPI awareness and crisp icon assets. |
+### Capture
+- **Global hotkey** (default: `Ctrl + Shift + S`, configurable)
+- **Tray-based capture** (left-click or double-click the tray icon)
+- **Region selection** with precise resize handles
+- **Window-aware selection** support
+- **Full virtual screen capture** across monitors
+
+### Annotation & Editing
+- **Pen** for freehand drawing
+- **Arrow** for pointing out details
+- **Rectangle** for highlights and framing
+- **Text** annotations
+- **Pixelate** tool for censoring sensitive content
+- **Undo** support (`Ctrl + Z`)
+- Adjustable color and stroke thickness
+
+### Export & Productivity
+- **Copy to clipboard** (`Ctrl + C` or `Enter`)
+- **Save as PNG** (`Ctrl + S`)
+- **Offline OCR** via Windows Media OCR (copies recognized text to clipboard)
+- **Quick Copy Mode** for instant clipboard captures
+- **Custom save folder**
+- **Open screenshots folder** directly from the tray menu
+- **Optional autostart** with Windows
+
+### Windows Integration
+- Native **WinForms** app
+- **Per-monitor DPI awareness** ( crisp on high-DPI setups)
+- **System tray** menu for quick access
+- Settings stored locally in `%AppData%\CrispShot\settings.json`
+
+## Workflow
+
+1. Press your global hotkey (or click the tray icon).
+2. Select the area you want to capture.
+3. Optionally annotate (draw, add text, pixelate, undo).
+4. Copy, save, or run OCR.
+5. CrispShot closes the overlay and gets out of your way.
 
 ## Keyboard & Mouse
 
 | Action | Input |
 |---|---|
-| **Open capture overlay** | Global hotkey (default: `Ctrl + Shift + S`, configurable) |
-| **Capture from tray** | Left click / double-click tray icon |
-| **Open settings** | Tray icon → *Einstellungen...* |
-| **Select region** | Click and drag on the overlay |
-| **Adjust selection** | Drag the 8 resize handles |
-| **Copy / Save / OCR / Tools** | Use the editor toolbar after selection (when enabled) |
-| **Cancel overlay** | `Esc` (overlay) |
+| Open capture overlay | Global hotkey (default: `Ctrl + Shift + S`) |
+| Capture from tray | Left-click or double-click the tray icon |
+| Open settings | Tray icon -> *Einstellungen...* |
+| Open screenshots folder | Tray icon -> *Screenshot-Ordner öffnen* |
+| Select area | Click and drag |
+| Adjust selection | Drag selection handles |
+| Copy screenshot | `Ctrl + C`, `Enter`, or toolbar **Copy** |
+| Save screenshot | `Ctrl + S` or toolbar **Save** |
+| Undo last annotation | `Ctrl + Z` |
+| Run OCR | Toolbar **OCR** |
+| Cancel capture | `Esc` |
 
-> Tip: Enable **Quick Copy Mode** in settings to copy the selection immediately to the clipboard without showing the editor toolbar.
+> **Tip:** If you mostly take quick snippets, enable **Quick Copy Mode** in settings to skip the editor toolbar and copy the selection immediately.
 
 ## Install
 
 ### Option 1 — Download (recommended)
 
 1. Download the latest `CrispShot.exe` from the [Releases](../../releases) page.
-2. Place it somewhere permanent (for example `C:\Users\<you>\CrispShot\CrispShot.exe`).
-3. Run it. CrispShot appears in the system tray.
+2. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`).
+3. Launch it — CrispShot will appear in the system tray.
 
 ### Option 2 — Build from source
 
-Requirements:
+**Requirements**
 - Windows 10/11
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 
 ```powershell
-git clone https://github.com/<your-username>/CrispShot.git
+git clone https://github.com/syphon161/CrispShot.git
 cd CrispShot
 dotnet build -c Release
 ```
@@ -92,59 +121,57 @@ Run locally:
 dotnet run -c Release
 ```
 
-Publish a single-file EXE (framework-dependent):
+Publish a single-file executable (framework-dependent):
 
 ```powershell
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ./publish
 ```
 
-The published executable will be at `./publish/CrispShot.exe`.
+Output:
+
+```text
+./publish/CrispShot.exe
+```
 
 ## Settings
 
-CrispShot stores settings at:
+Settings are stored at:
 
 ```text
 %AppData%\CrispShot\settings.json
 ```
 
-Configurable options:
-- **Hotkey** (modifier + key)
-- **Default save folder** (default: `Pictures\Screenshots`)
-- **Editor toolbar** after selection (or Quick Copy mode)
-- **Start with Windows** (autostart)
+You can configure:
 
-Existing settings from the legacy `WinShiftSClone` folder are migrated automatically on first launch when possible.
+- **Hotkey** — custom modifier + key combination
+- **Save folder** — default: `Pictures\Screenshots`
+- **Editor toolbar** — show annotation tools after selection, or use quick-copy mode
+- **Autostart** — launch CrispShot with Windows
 
-## Architecture
+> CrispShot also attempts to migrate legacy settings from the old `WinShiftSClone` settings location on first launch (when available).
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the technical overview.
-
-High-level structure:
+## Project Structure
 
 ```text
 CrispShot/
-├─ Program.cs            # App entry, tray lifecycle, hotkey wiring
-├─ OverlayForm.cs        # Capture overlay, selection, annotation/editor tools, OCR/export
-├─ HotkeyManager.cs      # Global hotkey registration (Win32)
-├─ HotkeySettingsForm.cs # Settings UI
-├─ Settings.cs           # JSON settings + autostart + migration
-├─ app.ico               # Multi-size Windows icon
-└─ assets/icon/          # Exported icon assets (logo + sizes)
+├── Program.cs             # App entry point, tray lifecycle, hotkey wiring
+├── OverlayForm.cs         # Overlay UI, selection, annotations, OCR/export
+├── HotkeyManager.cs       # Global hotkey registration (Win32)
+├── HotkeySettingsForm.cs  # Settings dialog
+├── Settings.cs            # JSON settings, autostart, migration
+├── app.ico                # Application icon
+└── assets/icon/           # Exported icon assets
 ```
+
+For implementation details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Privacy
 
-- OCR runs locally with `Windows.Media.Ocr`.
+- OCR is performed locally using `Windows.Media.Ocr`.
 - Screenshots are processed on your machine.
-- No telemetry, no cloud upload.
+- No telemetry.
+- No cloud uploads.
 
 ## License
 
-[MIT](LICENSE)
-
----
-
-<p align="center">
-  Built with .NET 10 for Windows.
-</p>
+This project is licensed under the [MIT License](LICENSE).
