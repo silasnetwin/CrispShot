@@ -305,6 +305,7 @@ public sealed class OverlayForm : Form
         {
             if (keyData == (Keys.Control | Keys.Z)) { Undo(); return true; }
             if (keyData == (Keys.Control | Keys.S)) { SaveToFile(); return true; }
+            if (keyData == (Keys.Control | Keys.C)) { ConfirmSelection(); return true; }
             if (keyData == Keys.Enter) { ConfirmSelection(); return true; }
             if (keyData == Keys.P) { _activeTool = EditorTool.Pen; Invalidate(); return true; }
             if (keyData == Keys.A) { _activeTool = EditorTool.Arrow; Invalidate(); return true; }

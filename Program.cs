@@ -4,12 +4,33 @@ namespace CrispShot;
 
 internal static class Program
 {
+    private static System.Threading.Mutex? _singleInstanceMutex;
+
     [STAThread]
     static void Main()
     {
-        TryEnablePerMonitorDpiAwareness();
-        ApplicationConfiguration.Initialize();
-        Application.Run(new TrayApplicationContext());
+        bool createdNew = false;
+        _singleInstanceMutex = new System.Threading.Mutex(initiallyOwned: true, name: @"Local\CrispShot.SingleInstance", createdNew: out createdNew);
+        if (!createdNew)
+        {
+            MessageBox.Show("CrispShot läuft bereits im System-Tray.", "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+            return;
+        }
+
+        try
+        {
+            TryEnablePerMonitorDpiAwareness();
+            ApplicationConfiguration.Initialize();
+            Application.Run(new TrayApplicationContext());
+        }
+        finally
+        {
+            try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+        }
     }
 
     private static void TryEnablePerMonitorDpiAwareness()

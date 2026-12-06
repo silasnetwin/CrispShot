@@ -55,7 +55,7 @@ CrispShot is designed for people who take screenshots often and want the process
 - Adjustable color and stroke thickness
 
 ### Export & Productivity
-- **Copy to clipboard** (`Enter`)
+- **Copy to clipboard** (`Ctrl + C` or `Enter`)
 - **Save as PNG** (`Ctrl + S`)
 - **Offline OCR** via Windows Media OCR (copies recognized text to clipboard)
 - **Quick Copy Mode** for instant clipboard captures
@@ -87,7 +87,7 @@ CrispShot is designed for people who take screenshots often and want the process
 | Open screenshots folder | Tray icon -> *Screenshot-Ordner öffnen* |
 | Select area | Click and drag |
 | Adjust selection | Drag selection handles |
-| Copy screenshot | `Enter` or toolbar **Copy** |
+| Copy screenshot | `Ctrl + C`, `Enter`, or toolbar **Copy** |
 | Save screenshot | `Ctrl + S` or toolbar **Save** |
 | Undo last annotation | `Ctrl + Z` |
 | Run OCR | Toolbar **OCR** |
