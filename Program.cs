@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 
 namespace CrispShot;
 
@@ -65,26 +65,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _settings = SettingsStore.Load();
         _hotkeys = new HotkeyManager();
         _hotkeys.HotkeyPressed += (_, _) => StartCapture();
-        _appIcon = AppIconFactory.Create();
-
-        var menu = new ContextMenuStrip();
-        var captureItem = new ToolStripMenuItem("Screenshot aufnehmen", null, (_, _) => StartCapture());
-        captureItem.Font = new Font(captureItem.Font, FontStyle.Bold);
-        var hotkeyItem = new ToolStripMenuItem("Einstellungen...", null, (_, _) => ShowSettings());
-        var openFolderItem = new ToolStripMenuItem("Screenshot-Ordner öffnen", null, (_, _) => OpenSaveFolder());
-        var exitItem = new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp());
-        menu.Items.Add(captureItem);
-        menu.Items.Add(hotkeyItem);
-        menu.Items.Add(openFolderItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(exitItem);
+        _appIcon = LoadTrayIcon();
 
         _tray = new NotifyIcon
         {
             Icon = _appIcon,
             Text = "CrispShot - Screenshot",
             Visible = true,
-            ContextMenuStrip = menu
+            ContextMenuStrip = BuildMenu()
         };
         _tray.DoubleClick += (_, _) => StartCapture();
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) StartCapture(); };
@@ -107,6 +95,33 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 $"Bereit. Hotkey: {_settings.Hotkey.DisplayString()} (per Tray änderbar).",
                 ToolTipIcon.Info);
         }
+    }
+
+    private ContextMenuStrip BuildMenu()
+    {
+        return TrayMenu.Create(
+            new TrayMenuItem("Screenshot aufnehmen", TrayIconKind.Camera, StartCapture, shortcutHint: _settings.Hotkey.DisplayString(), bold: true),
+            new TrayMenuItem("Screenshot-Ordner öffnen", TrayIconKind.Folder, OpenSaveFolder),
+            new TrayMenuItem("Einstellungen...", TrayIconKind.Settings, ShowSettings),
+            TrayMenu.Separator(),
+            new TrayMenuItem("Beenden", TrayIconKind.Power, ExitApp)
+        );
+    }
+
+    private static Icon LoadTrayIcon()
+    {
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+            {
+                using var icon = Icon.ExtractAssociatedIcon(exe);
+                if (icon != null)
+                    return new Icon(icon, SystemInformation.SmallIconSize);
+            }
+        }
+        catch { }
+        return AppIconFactory.Create();
     }
 
     private void StartCapture()
@@ -185,6 +200,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
+        var oldMenu = _tray.ContextMenuStrip;
+        _tray.ContextMenuStrip = BuildMenu();
+        oldMenu?.Dispose();
         _tray.ShowBalloonTip(2000, "CrispShot", $"Einstellungen gespeichert. Hotkey: {_settings.Hotkey.DisplayString()}", ToolTipIcon.Info);
     }
 
