@@ -75,6 +75,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private OverlayForm? _overlay;
     private readonly SynchronizationContext? _ui;
     private readonly Icon _appIcon;
+    private readonly Form _menuOwner;
 
     public TrayApplicationContext()
     {
@@ -84,12 +85,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _hotkeys.HotkeyPressed += (_, _) => StartCapture();
         _appIcon = LoadTrayIcon();
 
+        _menuOwner = new Form
+        {
+            ShowInTaskbar = false,
+            FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual,
+            Location = new Point(-32000, -32000),
+            Size = new Size(1, 1)
+        };
+        _ = _menuOwner.Handle;
+
         _tray = new NotifyIcon
         {
             Icon = _appIcon,
             Text = "CrispShot - Screenshot",
-            Visible = true,
-            ContextMenuStrip = BuildMenu()
+            Visible = true
+        };
+        _tray.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right)
+                ShowNativeMenu();
         };
         _tray.DoubleClick += (_, _) => StartCapture();
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) StartCapture(); };
@@ -114,22 +129,30 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private ContextMenuStrip BuildMenu()
+    private void ShowNativeMenu()
     {
-        var menu = new ContextMenuStrip
+        const uint CMD_CAPTURE = 1;
+        const uint CMD_FOLDER = 2;
+        const uint CMD_SETTINGS = 3;
+        const uint CMD_EXIT = 4;
+
+        string hotkey = $"\t{_settings.Hotkey.DisplayString()}";
+        var selected = NativeTrayMenu.Show(_menuOwner.Handle,
+            new NativeTrayMenu.MenuItem(CMD_CAPTURE, $"Screenshot aufnehmen{hotkey}"),
+            new NativeTrayMenu.MenuItem(CMD_FOLDER, "Screenshot-Ordner öffnen"),
+            new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
+            new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_EXIT, "Beenden")
+        );
+
+        switch (selected)
         {
-            ShowImageMargin = false,
-            RenderMode = ToolStripRenderMode.System
-        };
-
-        menu.Items.Add(new ToolStripMenuItem("Screenshot aufnehmen", null, (_, _) => StartCapture()));
-        menu.Items.Add(new ToolStripMenuItem("Screenshot-Ordner öffnen", null, (_, _) => OpenSaveFolder()));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Einstellungen...", null, (_, _) => ShowSettings()));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
-
-        return menu;
+            case CMD_CAPTURE: StartCapture(); break;
+            case CMD_FOLDER: OpenSaveFolder(); break;
+            case CMD_SETTINGS: ShowSettings(); break;
+            case CMD_EXIT: ExitApp(); break;
+        }
     }
 
     private static Icon LoadTrayIcon()
@@ -224,9 +247,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        var oldMenu = _tray.ContextMenuStrip;
-        _tray.ContextMenuStrip = BuildMenu();
-        oldMenu?.Dispose();
         _tray.ShowBalloonTip(2000, "CrispShot", $"Einstellungen gespeichert. Hotkey: {_settings.Hotkey.DisplayString()}", ToolTipIcon.Info);
     }
 
@@ -270,6 +290,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _tray.Visible = false;
         _tray.Dispose();
         _appIcon.Dispose();
+        try { _menuOwner.Dispose(); } catch { }
         if (_overlay != null && !_overlay.IsDisposed) _overlay.Close();
         ExitThread();
     }
