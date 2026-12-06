@@ -21,10 +21,6 @@
   It stays in the system tray, opens instantly with a global hotkey, and gives you a clean capture-to-clipboard workflow without unnecessary overhead.
 </p>
 
-<p align="center">
-  <sub>Fork of <a href="https://github.com/silasnetwin/CrispShot">silasnetwin/CrispShot</a>.</sub>
-</p>
-
 ---
 
 ## Why CrispShot?
@@ -110,7 +106,7 @@ CrispShot is designed for people who take screenshots often and want the process
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 
 ```powershell
-git clone https://github.com/syphon161/CrispShot.git
+git clone https://github.com/silasnetwin/CrispShot.git
 cd CrispShot
 dotnet build -c Release
 ```
