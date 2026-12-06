@@ -68,7 +68,7 @@ public sealed class HotkeySettingsForm : Form
         _folderInput = new TextBox
         {
             Location = new Point(16, 128),
-            Size = new Size(390, 26),
+            Size = new Size(320, 26),
             Text = current.ResolveSaveFolder(),
             Font = new Font("Segoe UI", 9.5f)
         };
@@ -76,10 +76,18 @@ public sealed class HotkeySettingsForm : Form
         var browse = new Button
         {
             Text = "Durchsuchen...",
-            Location = new Point(414, 126),
-            Size = new Size(90, 28)
+            Location = new Point(344, 126),
+            Size = new Size(96, 28)
         };
         browse.Click += (_, _) => BrowseFolder();
+
+        var openFolder = new Button
+        {
+            Text = "Öffnen",
+            Location = new Point(446, 126),
+            Size = new Size(58, 28)
+        };
+        openFolder.Click += (_, _) => OpenFolderFromInput();
 
         _showEditor = new CheckBox
         {
@@ -111,7 +119,7 @@ public sealed class HotkeySettingsForm : Form
 
         _save.Click += (_, _) => SaveAndClose();
 
-        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, _showEditor, quickHint, _autoStart, _save, cancel]);
+        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, openFolder, _showEditor, quickHint, _autoStart, _save, cancel]);
         AcceptButton = _save;
         CancelButton = cancel;
     }
@@ -127,6 +135,27 @@ public sealed class HotkeySettingsForm : Form
         };
         if (dlg.ShowDialog(this) == DialogResult.OK)
             _folderInput.Text = dlg.SelectedPath;
+    }
+
+    private void OpenFolderFromInput()
+    {
+        try
+        {
+            string folder = string.IsNullOrWhiteSpace(_folderInput.Text)
+                ? AppSettings.DefaultSaveFolder()
+                : Environment.ExpandEnvironmentVariables(_folderInput.Text.Trim());
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = folder,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Ordner konnte nicht geöffnet werden:\n" + ex.Message,
+                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void SaveAndClose()

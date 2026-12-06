@@ -842,13 +842,13 @@ public sealed class OverlayForm : Form
         cx += sep - pad;
 
         // Undo / Save / OCR / Copy
-        cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig", Undo, Color.FromArgb(70, 70, 74));
+        cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig (Strg+Z)", Undo, Color.FromArgb(70, 70, 74));
         cx += pad;
-        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern", SaveToFile, Color.FromArgb(70, 70, 74));
+        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern (Strg+S)", SaveToFile, Color.FromArgb(70, 70, 74));
         cx += pad;
         cx = DrawActionButton(g, cx, y, btn, "OCR", "Text kopieren (OCR)", () => _ = RunOcrAsync(), _ocrBusy ? Color.FromArgb(90, 90, 40) : Color.FromArgb(70, 70, 74));
         cx += pad;
-        DrawActionButton(g, cx, y, btn, "✓", "Kopieren", ConfirmSelection, Color.FromArgb(55, 140, 90));
+        DrawActionButton(g, cx, y, btn, "✓", "Kopieren (Enter / Strg+C)", ConfirmSelection, Color.FromArgb(55, 140, 90));
 
         DrawHoverTooltip(g);
     }
