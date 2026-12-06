@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace CrispShot;
 
@@ -50,9 +50,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var captureItem = new ToolStripMenuItem("Screenshot aufnehmen", null, (_, _) => StartCapture());
         captureItem.Font = new Font(captureItem.Font, FontStyle.Bold);
         var hotkeyItem = new ToolStripMenuItem("Einstellungen...", null, (_, _) => ShowSettings());
+        var openFolderItem = new ToolStripMenuItem("Screenshot-Ordner öffnen", null, (_, _) => OpenSaveFolder());
         var exitItem = new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp());
         menu.Items.Add(captureItem);
         menu.Items.Add(hotkeyItem);
+        menu.Items.Add(openFolderItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
 
@@ -178,6 +180,25 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _tray.ShowBalloonTip(2200, "CrispShot", message, ToolTipIcon.Info);
         }
         catch { /* non-critical */ }
+    }
+
+    private void OpenSaveFolder()
+    {
+        try
+        {
+            string folder = _settings.ResolveSaveFolder();
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = folder,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Ordner konnte nicht geöffnet werden:\n" + ex.Message,
+                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void ExitApp()

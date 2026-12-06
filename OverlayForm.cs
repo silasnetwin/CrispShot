@@ -1862,14 +1862,16 @@ public sealed class OverlayForm : Form
             result = RenderResult();
             string folder = _settings.ResolveSaveFolder();
             Directory.CreateDirectory(folder);
-            string fileName = $"Screenshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png";
-            string path = Path.Combine(folder, fileName);
+
+            string timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+            string path = Path.Combine(folder, $"Screenshot_{timestamp}.png");
             int i = 1;
             while (File.Exists(path))
             {
-                path = Path.Combine(folder, $"Screenshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{i}.png");
+                path = Path.Combine(folder, $"Screenshot_{timestamp}_{i}.png");
                 i++;
             }
+
             result.Save(path, ImageFormat.Png);
             _notify?.Invoke($"Screenshot gespeichert: {Path.GetFileName(path)}");
             CloseImmediately();
