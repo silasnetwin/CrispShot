@@ -1,0 +1,2513 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.IO;
+
+namespace CrispShot;
+
+public enum ClipMode { Rectangular, Freeform, Window, Fullscreen }
+
+public sealed class OverlayForm : Form
+{
+    private readonly Bitmap _screenshot;
+    private readonly Bitmap _darkened;
+    private Point _start;
+    private Point _current;
+    private bool _dragging;
+    private Rectangle _selection;
+    private ClipMode _mode = ClipMode.Rectangular;
+    private readonly List<Point> _freeformPoints = new();
+    private Rectangle _hoveredWindow;
+    private readonly Rectangle _virtualBounds;
+    private readonly AppSettings _settings;
+    private readonly Action<string>? _notify;
+    private readonly bool _quickCopyMode;
+
+    // Fade/slide animation
+    private System.Windows.Forms.Timer? _uiAnimTimer;
+    private long _uiAnimStartTicks;
+    private int _uiAnimDurationMs;
+    private double _uiAnimFromOpacity;
+    private double _uiAnimToOpacity;
+    private float _toolbarSlideOffset;
+    private float _toolbarSlideFrom;
+    private float _toolbarSlideTo;
+    private Action? _uiAnimOnDone;
+    private bool _isClosing;
+
+    // Mode toolbar (selection phase)
+    private readonly Rectangle[] _modeButtons = new Rectangle[4];
+    private readonly string[] _modeLabels = ["Rechteck", "Freihand", "Fenster", "Vollbild"];
+    private readonly ClipMode[] _modeValues = [ClipMode.Rectangular, ClipMode.Freeform, ClipMode.Window, ClipMode.Fullscreen];
+    private Rectangle _toolbarRect;
+    private Rectangle _closeButtonRect;
+    private int _hoverModeIndex = -1;
+    private bool _hoverClose;
+
+    // Editor hover/tooltip
+    private EditorHitRegion? _hoverEditorHit;
+    private string? _hoverTooltip;
+    private Point _lastMouse;
+
+    // Selection resize handles
+    private Rectangle[] _selectionHandles = Array.Empty<Rectangle>();
+    private int _activeHandleIndex = -1;
+    private bool _resizingSelection;
+    private Rectangle _resizeStartSelection;
+    private Point _resizeStartMouse;
+
+    // Editor phase
+    private bool _editMode;
+    private bool _hasSelectionFinalized;
+    private EditorTool _activeTool = EditorTool.Pen;
+    private Color _activeColor = Color.FromArgb(230, 60, 60); // red
+    private float _activeThickness = 3f;
+    private readonly List<Annotation> _annotations = new();
+    private Annotation? _currentAnnotation;
+    private bool _drawingAnnotation;
+    private Point _annotationStart;
+    private readonly List<EditorHitRegion> _editorHits = new();
+    private Rectangle _editorToolbarRect;
+    private TextBox? _textInput;
+    private PointF _textInputLocation;
+    private bool _ocrBusy;
+    private System.Windows.Forms.Timer? _caretTimer;
+    private bool _caretVisible = true;
+    private TextAnnotation? _hoverAnnotation;
+    private TextAnnotation? _draggingAnnotation;
+    private PointF _dragAnnotationOffset;
+    private bool _draggingAnnotationActive;
+    private TextAnnotation? _editingAnnotationOriginal;
+
+    private static readonly Color[] Palette = [
+        Color.FromArgb(230, 60, 60),   // Red
+        Color.FromArgb(245, 200, 60),  // Yellow
+        Color.FromArgb(60, 200, 110),  // Green
+        Color.FromArgb(70, 140, 255)   // Blue
+    ];
+
+    public OverlayForm() : this(CaptureVirtualScreen(out var bounds), bounds, new AppSettings(), null, null)
+    {
+    }
+
+    internal OverlayForm(Bitmap screenshot, Rectangle virtualBounds, AppSettings settings, Action<string>? notify, Icon? appIcon)
+    {
+        _virtualBounds = virtualBounds;
+        _screenshot = screenshot ?? throw new ArgumentNullException(nameof(screenshot));
+        _darkened = CreateDarkened(_screenshot);
+        _settings = settings ?? new AppSettings();
+        _notify = notify;
+        _quickCopyMode = _settings.QuickCopyMode;
+        if (appIcon != null) Icon = appIcon;
+
+        BackColor = Color.FromArgb(18, 18, 18);
+        Opacity = 0;
+
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = _virtualBounds; // initial; corrected in OnHandleCreated for DPI-aware setups
+        TopMost = true;
+        DoubleBuffered = true;
+        Cursor = Cursors.Cross;
+        KeyPreview = true;
+        ShowInTaskbar = false;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.StandardDoubleClick | ControlStyles.Opaque, true);
+    }
+
+    internal static Bitmap CaptureVirtualScreen(out Rectangle bounds)
+    {
+        bounds = GetVirtualScreenBounds(); // physical pixels
+        return CaptureScreen(bounds);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            // Keep the overlay topmost at the style level; activation is forced explicitly in ForceToForeground().
+            cp.ExStyle |= WS_EX_TOPMOST;
+            return cp;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        // Position with physical pixel coords to avoid DPI-scaling mismatch on multi-monitor setups.
+        SetWindowPos(Handle, HWND_TOPMOST, _virtualBounds.Left, _virtualBounds.Top, _virtualBounds.Width, _virtualBounds.Height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    private static Rectangle GetVirtualScreenBounds()
+    {
+        int x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        int h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (w <= 0 || h <= 0) return SystemInformation.VirtualScreen;
+        return new Rectangle(x, y, w, h);
+    }
+
+    private static Bitmap CaptureScreen(Rectangle bounds)
+    {
+        var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+        return bmp;
+    }
+
+    private static Bitmap CreateDarkened(Bitmap src)
+    {
+        var bmp = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        using var ia = new ImageAttributes();
+        var cm = new ColorMatrix(new float[][]
+        {
+            new float[] { 0.45f, 0, 0, 0, 0 },
+            new float[] { 0, 0.45f, 0, 0, 0 },
+            new float[] { 0, 0, 0.45f, 0, 0 },
+            new float[] { 0, 0, 0, 1f, 0 },
+            new float[] { 0, 0, 0, 0, 1f }
+        });
+        ia.SetColorMatrix(cm);
+        g.DrawImage(src, new Rectangle(0, 0, bmp.Width, bmp.Height), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, ia);
+        return bmp;
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // Render the first frame while invisible to prevent white flash.
+        try { Refresh(); } catch { }
+        Opacity = 0;
+        _toolbarSlideOffset = -14f;
+        ForceToForeground();
+        StartUiAnimation(targetOpacity: 1.0, durationMs: 100, slideFrom: -14f, slideTo: 0f, onDone: null);
+    }
+
+    private void StartUiAnimation(double targetOpacity, int durationMs, float slideFrom, float slideTo, Action? onDone)
+    {
+        _uiAnimTimer?.Stop();
+        _uiAnimTimer?.Dispose();
+        _uiAnimTimer = null;
+
+        _uiAnimFromOpacity = Opacity;
+        _uiAnimToOpacity = targetOpacity;
+        _uiAnimDurationMs = Math.Max(1, durationMs);
+        _uiAnimStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        _toolbarSlideFrom = slideFrom;
+        _toolbarSlideTo = slideTo;
+        _toolbarSlideOffset = slideFrom;
+        _uiAnimOnDone = onDone;
+
+        _uiAnimTimer = new System.Windows.Forms.Timer { Interval = 10 };
+        _uiAnimTimer.Tick += (_, _) => UiAnimationTick();
+        _uiAnimTimer.Start();
+    }
+
+    private void UiAnimationTick()
+    {
+        double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _uiAnimStartTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        double t = Math.Max(0, Math.Min(1, elapsedMs / _uiAnimDurationMs));
+        // Cubic ease-out
+        double eased = 1 - Math.Pow(1 - t, 3);
+
+        Opacity = _uiAnimFromOpacity + (_uiAnimToOpacity - _uiAnimFromOpacity) * eased;
+        _toolbarSlideOffset = (float)(_toolbarSlideFrom + (_toolbarSlideTo - _toolbarSlideFrom) * eased);
+        InvalidateToolbarArea();
+
+        if (t >= 1)
+        {
+            _uiAnimTimer?.Stop();
+            _uiAnimTimer?.Dispose();
+            _uiAnimTimer = null;
+            Opacity = _uiAnimToOpacity;
+            _toolbarSlideOffset = _toolbarSlideTo;
+            var done = _uiAnimOnDone;
+            _uiAnimOnDone = null;
+            done?.Invoke();
+        }
+    }
+
+    private void InvalidateToolbarArea()
+    {
+        // Invalidate top strip where mode toolbar animates plus a small margin.
+        var r = new Rectangle(0, 0, ClientSize.Width, Math.Max(120, _toolbarRect.Bottom + 40));
+        if (r.Width > 0 && r.Height > 0) Invalidate(r);
+    }
+
+    internal void ForceToForeground()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+
+        var bounds = _virtualBounds;
+        ShowWindow(Handle, SW_SHOW);
+        SetWindowPos(Handle, HWND_TOPMOST, bounds.Left, bounds.Top, bounds.Width, bounds.Height, SWP_SHOWWINDOW);
+
+        IntPtr foreground = GetForegroundWindow();
+        uint currentThread = GetCurrentThreadId();
+        uint foregroundThread = foreground != IntPtr.Zero ? GetWindowThreadProcessId(foreground, out _) : 0;
+        bool attached = false;
+
+        try
+        {
+            if (foregroundThread != 0 && foregroundThread != currentThread)
+            {
+                attached = AttachThreadInput(currentThread, foregroundThread, true);
+            }
+
+            AllowSetForegroundWindow(ASFW_ANY);
+            BringWindowToTop(Handle);
+            SetForegroundWindow(Handle);
+            SetActiveWindow(Handle);
+            SetFocus(Handle);
+            SetWindowPos(Handle, HWND_TOPMOST, bounds.Left, bounds.Top, bounds.Width, bounds.Height, SWP_SHOWWINDOW);
+        }
+        finally
+        {
+            if (attached)
+            {
+                AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+
+        try { Activate(); } catch { /* best effort */ }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        // Prevent default background erase to reduce flicker.
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (_textInput != null)
+        {
+            if (keyData == Keys.Escape)
+            {
+                CancelTextInput();
+                return true;
+            }
+            if (keyData == Keys.Enter)
+            {
+                CloseTextInput();
+                return true;
+            }
+            // Let the TextBox handle other keys (including Ctrl+Z for text editing would be nice, but we keep simple).
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        if (keyData == Keys.Escape) { Cancel(); return true; }
+
+        if (_editMode)
+        {
+            if (keyData == (Keys.Control | Keys.Z)) { Undo(); return true; }
+            if (keyData == (Keys.Control | Keys.S)) { SaveToFile(); return true; }
+            if (keyData == Keys.Enter) { ConfirmSelection(); return true; }
+            if (keyData == Keys.P) { _activeTool = EditorTool.Pen; Invalidate(); return true; }
+            if (keyData == Keys.A) { _activeTool = EditorTool.Arrow; Invalidate(); return true; }
+            if (keyData == Keys.R) { _activeTool = EditorTool.Rect; Invalidate(); return true; }
+            if (keyData == Keys.M) { _activeTool = EditorTool.Pixelate; Invalidate(); return true; }
+            if (keyData == Keys.T) { _activeTool = EditorTool.Text; Invalidate(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        if (keyData == Keys.Enter && HasSelection()) { FinalizeSelection(); return true; }
+        if (keyData == Keys.D1 || keyData == Keys.R) { SetMode(ClipMode.Rectangular); return true; }
+        if (keyData == Keys.D2 || keyData == Keys.F) { SetMode(ClipMode.Freeform); return true; }
+        if (keyData == Keys.D3 || keyData == Keys.W) { SetMode(ClipMode.Window); return true; }
+        if (keyData == Keys.D4 || keyData == Keys.S) { SetMode(ClipMode.Fullscreen); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private void SetMode(ClipMode mode)
+    {
+        if (_editMode) return;
+        _mode = mode;
+        _dragging = false;
+        _selection = Rectangle.Empty;
+        _freeformPoints.Clear();
+        _hoveredWindow = Rectangle.Empty;
+        Cursor = mode == ClipMode.Window ? Cursors.Hand : Cursors.Cross;
+        if (mode == ClipMode.Fullscreen)
+        {
+            // Default to the monitor under the cursor; user can also click a monitor.
+            _selection = GetMonitorRectLocal(PointToClient(Cursor.Position));
+        }
+        Invalidate();
+    }
+
+    private void Cancel()
+    {
+        if (_isClosing) return;
+        // Do not clear the user's clipboard on cancel.
+        _isClosing = true;
+        StartUiAnimation(targetOpacity: 0.0, durationMs: 70, slideFrom: _toolbarSlideOffset, slideTo: _toolbarSlideOffset - 8f, onDone: () =>
+        {
+            if (!IsDisposed) Close();
+        });
+    }
+
+    private void CloseImmediately()
+    {
+        if (IsDisposed) return;
+        _isClosing = true;
+        _uiAnimTimer?.Stop();
+        _uiAnimTimer?.Dispose();
+        _uiAnimTimer = null;
+        Close();
+    }
+
+    private bool HasSelection()
+    {
+        if (_mode == ClipMode.Freeform) return _freeformPoints.Count > 2;
+        return _selection.Width > 2 && _selection.Height > 2;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.DrawImage(_darkened, 0, 0, _darkened.Width, _darkened.Height);
+
+        // Draw bright selection region
+        if (_mode == ClipMode.Freeform && _freeformPoints.Count > 1)
+        {
+            using var path = new GraphicsPath();
+            path.AddLines(_freeformPoints.ToArray());
+            if (!_dragging && !_editMode) path.CloseFigure();
+            if (_editMode) path.CloseFigure();
+            var state = g.Save();
+            g.SetClip(path);
+            g.DrawImage(_screenshot, 0, 0, _screenshot.Width, _screenshot.Height);
+            DrawAnnotations(g, preview: true);
+            g.Restore(state);
+            using var pen = new Pen(Color.FromArgb(255, 90, 170, 255), 2);
+            g.DrawPath(pen, path);
+        }
+        else if (_mode == ClipMode.Window && !_dragging && !_editMode && _hoveredWindow.Width > 2)
+        {
+            DrawBrightRect(g, _hoveredWindow, drawAnnotations: false);
+        }
+        else if (_selection.Width > 0 && _selection.Height > 0)
+        {
+            DrawBrightRect(g, _selection, drawAnnotations: _editMode || _hasSelectionFinalized);
+        }
+
+        DrawTextHoverFrame(g);
+        DrawLiveTextInput(g);
+
+        if (_editMode)
+            DrawEditorToolbar(g);
+        else
+            DrawToolbar(g);
+
+        DrawHint(g);
+    }
+
+    private Rectangle GetMonitorBoundsLocalForSelection()
+    {
+        Rectangle sel = GetSelectionBounds();
+        Point center = sel.Width > 0 && sel.Height > 0
+            ? new Point(sel.Left + sel.Width / 2, sel.Top + sel.Height / 2)
+            : PointToClient(Cursor.Position);
+        return GetMonitorBoundsLocalForPoint(center);
+    }
+
+    private Rectangle GetMonitorBoundsLocalForPoint(Point localPoint)
+    {
+        try
+        {
+            Point screenPoint = ClientToScreenPoint(localPoint);
+            var screen = Screen.FromPoint(screenPoint);
+            Rectangle local = VirtualToLocal(screen.Bounds);
+            local.Intersect(new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+            if (local.Width > 0 && local.Height > 0) return local;
+        }
+        catch { }
+        return new Rectangle(0, 0, _screenshot.Width, _screenshot.Height);
+    }
+
+    private void DrawBrightRect(Graphics g, Rectangle r, bool drawAnnotations)
+    {
+        r = Rectangle.Intersect(r, new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+        if (r.Width <= 0 || r.Height <= 0) return;
+        g.DrawImage(_screenshot, r, r, GraphicsUnit.Pixel);
+        if (drawAnnotations)
+        {
+            var state = g.Save();
+            g.SetClip(r);
+            DrawAnnotations(g, preview: true);
+            g.Restore(state);
+        }
+
+        // Selection border: fine white/blue line
+        using (var pen = new Pen(Color.FromArgb(235, 120, 185, 255), 1.5f))
+            g.DrawRectangle(pen, r);
+
+        DrawSelectionHandles(g, r);
+        DrawSelectionBadge(g, r);
+    }
+
+    private void DrawSelectionBadge(Graphics g, Rectangle r)
+    {
+        string label = $"{r.Width} x {r.Height}";
+        using var font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        var size = g.MeasureString(label, font);
+        int padX = 8;
+        int padY = 4;
+        int bw = (int)Math.Ceiling(size.Width) + padX * 2;
+        int bh = (int)Math.Ceiling(size.Height) + padY * 2;
+
+        var monitor = GetMonitorBoundsLocalForSelection();
+        int x = r.Left;
+        int y = r.Top - bh - 6;
+        if (y < monitor.Top + 4) y = r.Top + 8; // inside top-left if no space above
+        if (x + bw > monitor.Right - 4) x = monitor.Right - bw - 4;
+        if (x < monitor.Left + 4) x = monitor.Left + 4;
+        if (y + bh > monitor.Bottom - 4) y = monitor.Bottom - bh - 4;
+
+        var badge = new Rectangle(x, y, bw, bh);
+        using (var bgBrush = new SolidBrush(Color.FromArgb(210, 28, 28, 32)))
+            g.FillRoundedRectangleCompat(bgBrush, badge, 6);
+        using (var border = new Pen(Color.FromArgb(90, 90, 95)))
+            g.DrawRoundedRectangleCompat(border, badge, 6);
+        using (var fg = new SolidBrush(Color.FromArgb(245, 245, 245)))
+            g.DrawString(label, font, fg, x + padX, y + padY - 1);
+    }
+
+    private void DrawSelectionHandles(Graphics g, Rectangle r)
+    {
+        _selectionHandles = GetHandleRects(r);
+        if (_selectionHandles.Length == 0) return;
+        // Only show handles in edit mode (selection finalized, user can adjust before copy)
+        if (!_editMode) return;
+        if (_mode == ClipMode.Freeform) return;
+
+        for (int i = 0; i < _selectionHandles.Length; i++)
+        {
+            var hr = _selectionHandles[i];
+            using (var fill = new SolidBrush(Color.FromArgb(245, 245, 245)))
+                g.FillEllipse(fill, hr);
+            using (var stroke = new Pen(Color.FromArgb(70, 130, 220), 1.5f))
+                g.DrawEllipse(stroke, hr);
+        }
+    }
+
+    private static Rectangle[] GetHandleRects(Rectangle r)
+    {
+        if (r.Width <= 0 || r.Height <= 0) return Array.Empty<Rectangle>();
+        int s = 8;
+        int hs = s / 2;
+        int mx = r.Left + r.Width / 2;
+        int my = r.Top + r.Height / 2;
+        Point[] centers =
+        [
+            new Point(r.Left, r.Top),      // 0 NW
+            new Point(mx, r.Top),           // 1 N
+            new Point(r.Right, r.Top),      // 2 NE
+            new Point(r.Right, my),         // 3 E
+            new Point(r.Right, r.Bottom),   // 4 SE
+            new Point(mx, r.Bottom),        // 5 S
+            new Point(r.Left, r.Bottom),    // 6 SW
+            new Point(r.Left, my)           // 7 W
+        ];
+        var rects = new Rectangle[centers.Length];
+        for (int i = 0; i < centers.Length; i++)
+            rects[i] = new Rectangle(centers[i].X - hs, centers[i].Y - hs, s, s);
+        return rects;
+    }
+
+    private static Cursor CursorForHandle(int index) => index switch
+    {
+        0 or 4 => Cursors.SizeNWSE,
+        1 or 5 => Cursors.SizeNS,
+        2 or 6 => Cursors.SizeNESW,
+        3 or 7 => Cursors.SizeWE,
+        _ => Cursors.Cross
+    };
+
+    private void DrawToolbar(Graphics g)
+    {
+        int iconSize = 16;
+        int btnH = 36;
+        int padX = 12;
+        int gap = 4;
+        int sepGap = 8;
+        int closeW = 36;
+
+        // Measure widths
+        int[] btnW = new int[_modeButtons.Length];
+        using (var font = new Font("Segoe UI", 9f))
+        {
+            for (int i = 0; i < _modeButtons.Length; i++)
+            {
+                var sz = TextRenderer.MeasureText(g, _modeLabels[i], font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+                btnW[i] = padX + iconSize + 8 + sz.Width + padX + 10;
+            }
+        }
+
+        int sumW = 0; for (int i = 0; i < btnW.Length; i++) sumW += btnW[i];
+        int totalW = sumW + gap * (_modeButtons.Length - 1) + sepGap + 1 + sepGap + closeW;
+        Rectangle monitor = GetMonitorBoundsLocalForPoint(_lastMouse != Point.Empty ? _lastMouse : PointToClient(Cursor.Position));
+        int x = monitor.Left + (monitor.Width - totalW) / 2;
+        int y = monitor.Top + 14 + (int)Math.Round(_toolbarSlideOffset);
+        _toolbarRect = new Rectangle(x - 14, y - 8, totalW + 28, btnH + 16);
+
+        // Soft shadow
+        var shadowRect = _toolbarRect; shadowRect.Offset(0, 2);
+        using (var shadow = new SolidBrush(Color.FromArgb(45, 0, 0, 0)))
+            g.FillRoundedRectangleCompat(shadow, shadowRect, 14);
+
+        // Pill background
+        using (var bg = new SolidBrush(Color.FromArgb(245, 32, 32, 32)))
+            g.FillRoundedRectangleCompat(bg, _toolbarRect, 14);
+        using (var border = new Pen(Color.FromArgb(255, 56, 56, 56), 1f))
+            g.DrawRoundedRectangleCompat(border, _toolbarRect, 14);
+
+        int cx = x;
+        for (int i = 0; i < _modeButtons.Length; i++)
+        {
+            var r = new Rectangle(cx, y, btnW[i], btnH);
+            _modeButtons[i] = r;
+            bool active = _mode == _modeValues[i];
+            bool hover = _hoverModeIndex == i;
+
+            if (active)
+            {
+                using var activeBg = new SolidBrush(Color.FromArgb(48, 88, 140, 235));
+                g.FillRoundedRectangleCompat(activeBg, r, 8);
+                // subtle accent underline
+                using var accent = new SolidBrush(Color.FromArgb(220, 90, 160, 255));
+                g.FillRoundedRectangleCompat(accent, new Rectangle(r.Left + 14, r.Bottom - 3, r.Width - 28, 3), 1);
+            }
+            else if (hover)
+            {
+                using var hoverBg = new SolidBrush(Color.FromArgb(255, 45, 45, 45));
+                g.FillRoundedRectangleCompat(hoverBg, r, 8);
+            }
+
+            // Icon
+            int ix = r.Left + padX;
+            int iy = r.Top + (r.Height - iconSize) / 2;
+            DrawModeIcon(g, new Rectangle(ix, iy, iconSize, iconSize), _modeValues[i], active || hover ? Color.FromArgb(245, 245, 245) : Color.FromArgb(210, 210, 210));
+
+            // Label
+            using var font = new Font("Segoe UI", 9f, active ? FontStyle.Bold : FontStyle.Regular);
+            using var fg = new SolidBrush(active ? Color.FromArgb(245, 245, 245) : Color.FromArgb(220, 220, 220));
+            var textRect = new Rectangle(ix + iconSize + 8, r.Top, r.Width - (iconSize + 8 + padX), r.Height);
+            var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.None };
+            g.DrawString(_modeLabels[i], font, fg, textRect, sf);
+
+            cx += btnW[i] + gap;
+        }
+
+        // Separator
+        int sepX = cx - gap + sepGap;
+        using (var sepPen = new Pen(Color.FromArgb(90, 70, 70, 70), 1f))
+            g.DrawLine(sepPen, sepX, y + 7, sepX, y + btnH - 7);
+
+        // Close button
+        _closeButtonRect = new Rectangle(sepX + sepGap, y, closeW, btnH);
+        if (_hoverClose)
+        {
+            using var hoverBg = new SolidBrush(Color.FromArgb(255, 170, 55, 55));
+            g.FillRoundedRectangleCompat(hoverBg, _closeButtonRect, 8);
+        }
+        using (var xpen = new Pen(_hoverClose ? Color.White : Color.FromArgb(220, 220, 220), 1.6f))
+        {
+            int mx = _closeButtonRect.Left + _closeButtonRect.Width / 2;
+            int my = _closeButtonRect.Top + _closeButtonRect.Height / 2;
+            g.DrawLine(xpen, mx - 5, my - 5, mx + 5, my + 5);
+            g.DrawLine(xpen, mx + 5, my - 5, mx - 5, my + 5);
+        }
+
+        // Tooltip for mode hover
+        if (_hoverModeIndex >= 0 && _hoverModeIndex < _modeLabels.Length)
+        {
+            string tip = _modeLabels[_hoverModeIndex] switch
+            {
+                "Rechteck" => "Rechteck-Auswahl",
+                "Freihand" => "Freihand-Auswahl",
+                "Fenster" => "Fenster-Auswahl",
+                "Vollbild" => "Monitor/Vollbild aufnehmen",
+                _ => _modeLabels[_hoverModeIndex]
+            };
+            DrawTopTooltip(g, _modeButtons[_hoverModeIndex], tip);
+        }
+        else if (_hoverClose)
+        {
+            DrawTopTooltip(g, _closeButtonRect, "Schließen (Esc)");
+        }
+    }
+
+    private void DrawTopTooltip(Graphics g, Rectangle anchor, string text)
+    {
+        using var font = new Font("Segoe UI", 9f);
+        var size = g.MeasureString(text, font);
+        int padX = 8, padY = 4;
+        int w = (int)size.Width + padX * 2;
+        int h = (int)size.Height + padY * 2;
+        int x = anchor.Left + (anchor.Width - w) / 2;
+        int y = _toolbarRect.Bottom + 8;
+        if (x < 8) x = 8;
+        if (x + w > ClientSize.Width - 8) x = ClientSize.Width - w - 8;
+        var r = new Rectangle(x, y, w, h);
+        using (var bg = new SolidBrush(Color.FromArgb(240, 40, 40, 44)))
+            g.FillRoundedRectangleCompat(bg, r, 6);
+        using (var border = new Pen(Color.FromArgb(100, 100, 105)))
+            g.DrawRoundedRectangleCompat(border, r, 6);
+        using (var fg = new SolidBrush(Color.White))
+            g.DrawString(text, font, fg, x + padX, y + padY - 1);
+    }
+
+    private static void DrawModeIcon(Graphics g, Rectangle r, ClipMode mode, Color color)
+    {
+        using var pen = new Pen(color, 1.6f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var brush = new SolidBrush(color);
+        switch (mode)
+        {
+            case ClipMode.Rectangular:
+                g.DrawRectangle(pen, r.Left + 1, r.Top + 2, r.Width - 3, r.Height - 5);
+                break;
+            case ClipMode.Freeform:
+                using (var path = new GraphicsPath())
+                {
+                    path.AddBezier(r.Left + 1, r.Bottom - 4, r.Left + 2, r.Top + 1, r.Right - 4, r.Top + 3, r.Right - 2, r.Bottom - 3);
+                    path.AddBezier(r.Right - 2, r.Bottom - 3, r.Right - 6, r.Bottom - 7, r.Left + 5, r.Bottom - 1, r.Left + 1, r.Bottom - 4);
+                    g.DrawPath(pen, path);
+                }
+                break;
+            case ClipMode.Window:
+                g.DrawRectangle(pen, r.Left + 1, r.Top + 3, r.Width - 3, r.Height - 5);
+                g.DrawLine(pen, r.Left + 1, r.Top + 6, r.Right - 2, r.Top + 6);
+                g.FillRectangle(brush, r.Left + 3, r.Top + 4, 2, 1);
+                break;
+            case ClipMode.Fullscreen:
+                g.DrawRectangle(pen, r.Left + 2, r.Top + 3, r.Width - 5, r.Height - 6);
+                // corner marks
+                g.DrawLine(pen, r.Left, r.Top + 2, r.Left, r.Top); g.DrawLine(pen, r.Left, r.Top, r.Left + 2, r.Top);
+                g.DrawLine(pen, r.Right - 1, r.Top, r.Right - 3, r.Top); g.DrawLine(pen, r.Right - 1, r.Top, r.Right - 1, r.Top + 2);
+                g.DrawLine(pen, r.Left, r.Bottom - 3, r.Left, r.Bottom - 1); g.DrawLine(pen, r.Left, r.Bottom - 1, r.Left + 2, r.Bottom - 1);
+                g.DrawLine(pen, r.Right - 1, r.Bottom - 3, r.Right - 1, r.Bottom - 1); g.DrawLine(pen, r.Right - 3, r.Bottom - 1, r.Right - 1, r.Bottom - 1);
+                break;
+        }
+    }
+    private void DrawHint(Graphics g)
+    {
+        if (_editMode) return;
+        string hint = "Ziehen zum Auswählen  |  Enter Kopieren  |  Esc Abbrechen  |  R/F/W/S Modus  |  Full: Monitor klicken";
+        using var font = new Font("Segoe UI", 9f);
+        var size = g.MeasureString(hint, font);
+        int padX = 14;
+        int padY = 7;
+        int w = (int)size.Width + padX * 2;
+        int h = (int)size.Height + padY * 2;
+
+        Rectangle monitor = _editMode
+            ? GetMonitorBoundsLocalForSelection()
+            : GetMonitorBoundsLocalForPoint(_lastMouse != Point.Empty ? _lastMouse : PointToClient(Cursor.Position));
+        int x = monitor.Left + (monitor.Width - w) / 2;
+        int y = monitor.Bottom - h - 18;
+        if (x < monitor.Left + 8) x = monitor.Left + 8;
+        if (y < monitor.Top + 8) y = monitor.Top + 8;
+
+        var r = new Rectangle(x, y, w, h);
+        using (var bg = new SolidBrush(Color.FromArgb(170, 28, 28, 30)))
+            g.FillRoundedRectangleCompat(bg, r, 10);
+        using (var border = new Pen(Color.FromArgb(70, 255, 255, 255), 1f))
+            g.DrawRoundedRectangleCompat(border, r, 10);
+        using (var fg = new SolidBrush(Color.FromArgb(235, 235, 235)))
+            g.DrawString(hint, font, fg, x + padX, y + padY - 1);
+    }
+    private void DrawEditorToolbar(Graphics g)
+    {
+        _editorHits.Clear();
+        if (_selection.Width <= 0 || _selection.Height <= 0) return;
+
+        int btn = 34;
+        int pad = 5;
+        int sep = 10;
+        int swatch = 22;
+        int totalW = (btn * 5) + (pad * 4) + sep + (swatch * 4 + pad * 3) + sep + (26 * 3 + pad * 2) + sep + (btn * 4) + (pad * 3) + 20;
+        int th = 46;
+        var monitor = GetMonitorBoundsLocalForSelection();
+        int margin = 10;
+        int dockMargin = 16;
+
+        bool fillsMonitorVertically = _selection.Top <= monitor.Top + 2 && _selection.Bottom >= monitor.Bottom - 2;
+
+        int x = _selection.Left + (_selection.Width - totalW) / 2;
+        int y;
+
+        if (fillsMonitorVertically)
+        {
+            // Fullscreen selection: floating dock inside bottom.
+            y = monitor.Bottom - th - dockMargin;
+        }
+        else
+        {
+            // Prefer below selection.
+            y = _selection.Bottom + margin;
+            if (y + th > monitor.Bottom - margin)
+            {
+                // Try above selection.
+                int yAbove = _selection.Top - th - margin;
+                if (yAbove >= monitor.Top + margin)
+                    y = yAbove;
+                else
+                {
+                    // Clamp inside monitor (prefer keeping visible).
+                    y = Math.Max(monitor.Top + margin, monitor.Bottom - th - margin);
+                }
+            }
+        }
+
+        // Clamp horizontally/vertically to monitor.
+        if (x < monitor.Left + margin) x = monitor.Left + margin;
+        if (x + totalW > monitor.Right - margin) x = monitor.Right - totalW - margin;
+        if (y < monitor.Top + margin) y = monitor.Top + margin;
+        if (y + th > monitor.Bottom - margin) y = monitor.Bottom - th - margin;
+
+        _editorToolbarRect = new Rectangle(x - 10, y - 6, totalW + 20, th);
+        using (var bg = new SolidBrush(Color.FromArgb(235, 32, 32, 36)))
+            g.FillRoundedRectangleCompat(bg, _editorToolbarRect, 12);
+        using (var border = new Pen(Color.FromArgb(95, 95, 100)))
+            g.DrawRoundedRectangleCompat(border, _editorToolbarRect, 12);
+
+        int cx = x;
+
+        // Tool buttons
+        cx = DrawToolButton(g, cx, y, btn, "✎", "Stift", EditorTool.Pen, _activeTool == EditorTool.Pen);
+        cx += pad;
+        cx = DrawToolButton(g, cx, y, btn, "→", "Pfeil", EditorTool.Arrow, _activeTool == EditorTool.Arrow);
+        cx += pad;
+        cx = DrawToolButton(g, cx, y, btn, "▢", "Rechteck", EditorTool.Rect, _activeTool == EditorTool.Rect);
+        cx += pad;
+        cx = DrawToolButton(g, cx, y, btn, "▦", "Zensieren", EditorTool.Pixelate, _activeTool == EditorTool.Pixelate);
+        cx += pad;
+        cx = DrawToolButton(g, cx, y, btn, "T", "Text", EditorTool.Text, _activeTool == EditorTool.Text);
+        cx += sep;
+
+        // Color swatches
+        for (int i = 0; i < Palette.Length; i++)
+        {
+            int colorIndex = i;
+            var r = new Rectangle(cx, y + (btn - swatch) / 2, swatch, swatch);
+            bool active = _activeColor.ToArgb() == Palette[colorIndex].ToArgb() && _activeTool != EditorTool.Pixelate;
+            bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
+            using (var b = new SolidBrush(Palette[colorIndex]))
+                g.FillEllipse(b, r);
+            using (var p = new Pen(active ? Color.White : Color.FromArgb(90, 90, 90), active ? 2.5f : 1f))
+                g.DrawEllipse(p, r);
+            if (hover) { using var hoverPen = new Pen(Color.FromArgb(180, 255, 255, 255), 1.5f); g.DrawEllipse(hoverPen, Rectangle.Inflate(r, 2, 2)); }
+            string[] colorNames = ["Rot", "Gelb", "Grün", "Blau"];
+            string tip = colorIndex >= 0 && colorIndex < colorNames.Length ? colorNames[colorIndex] : "Farbe";
+            _editorHits.Add(new EditorHitRegion(r, () =>
+            {
+                if (colorIndex < 0 || colorIndex >= Palette.Length) return;
+                _activeColor = Palette[colorIndex];
+                if (_activeTool == EditorTool.Pixelate) _activeTool = EditorTool.Rect;
+                Invalidate();
+            }, tip));
+            cx += swatch + pad;
+        }
+        cx += sep - pad;
+
+        // Thickness
+        int[] sizes = [2, 4, 7];
+        for (int i = 0; i < sizes.Length; i++)
+        {
+            var r = new Rectangle(cx, y + 4, 26, btn - 8);
+            bool active = Math.Abs(_activeThickness - sizes[i]) < 0.5f;
+            bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
+            Color tbg = active ? Color.FromArgb(210, 225, 245) : (hover ? Color.FromArgb(95, 95, 102) : Color.FromArgb(65, 65, 70));
+            using (var b = new SolidBrush(tbg))
+                g.FillRoundedRectangleCompat(b, r, 5);
+            using (var border = new Pen(active ? Color.FromArgb(80, 140, 225) : Color.FromArgb(90, 90, 95), 1f))
+                g.DrawRoundedRectangleCompat(border, r, 5);
+            int dot = Math.Max(3, sizes[i]);
+            Color dotColor = ColorLuma(tbg) > 150 ? Color.FromArgb(30, 30, 30) : Color.FromArgb(245, 245, 245);
+            using (var dotB = new SolidBrush(dotColor))
+                g.FillEllipse(dotB, r.Left + (r.Width - dot) / 2, r.Top + (r.Height - dot) / 2, dot, dot);
+            float t = sizes[i];
+            _editorHits.Add(new EditorHitRegion(r, () => { _activeThickness = t; Invalidate(); }, "Strichstärke"));
+            cx += 26 + pad;
+        }
+        cx += sep - pad;
+
+        // Undo / Save / OCR / Copy
+        cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig", Undo, Color.FromArgb(70, 70, 74));
+        cx += pad;
+        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern", SaveToFile, Color.FromArgb(70, 70, 74));
+        cx += pad;
+        cx = DrawActionButton(g, cx, y, btn, "OCR", "Text kopieren (OCR)", () => _ = RunOcrAsync(), _ocrBusy ? Color.FromArgb(90, 90, 40) : Color.FromArgb(70, 70, 74));
+        cx += pad;
+        DrawActionButton(g, cx, y, btn, "✓", "Kopieren", ConfirmSelection, Color.FromArgb(55, 140, 90));
+
+        DrawHoverTooltip(g);
+    }
+
+    private void DrawHoverTooltip(Graphics g)
+    {
+        if (_hoverEditorHit == null || string.IsNullOrWhiteSpace(_hoverEditorHit.Tooltip)) return;
+        string text = _hoverEditorHit.Tooltip;
+        using var font = new Font("Segoe UI", 9f);
+        var size = g.MeasureString(text, font);
+        int padX = 8, padY = 4;
+        int w = (int)size.Width + padX * 2;
+        int h = (int)size.Height + padY * 2;
+        int x = _hoverEditorHit.Rect.Left + (_hoverEditorHit.Rect.Width - w) / 2;
+        int y = _editorToolbarRect.Top - h - 8;
+        if (y < 4) y = _editorToolbarRect.Bottom + 8;
+
+        var monitor = GetMonitorBoundsLocalForSelection();
+        if (x < monitor.Left + 4) x = monitor.Left + 4;
+        if (x + w > monitor.Right - 4) x = monitor.Right - w - 4;
+
+        var r = new Rectangle(x, y, w, h);
+        using (var bg = new SolidBrush(Color.FromArgb(240, 40, 40, 44)))
+            g.FillRoundedRectangleCompat(bg, r, 6);
+        using (var border = new Pen(Color.FromArgb(100, 100, 105)))
+            g.DrawRoundedRectangleCompat(border, r, 6);
+        using (var fg = new SolidBrush(Color.White))
+            g.DrawString(text, font, fg, x + padX, y + padY - 1);
+    }
+    private int DrawToolButton(Graphics g, int x, int y, int size, string icon, string tooltip, EditorTool tool, bool active)
+    {
+        var r = new Rectangle(x, y, size, size);
+        bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
+        Color bg = active ? Color.FromArgb(55, 115, 210) : (hover ? Color.FromArgb(72, 72, 78) : Color.FromArgb(58, 58, 62));
+        using (var b = new SolidBrush(bg))
+            g.FillRoundedRectangleCompat(b, r, 8);
+        using (var border = new Pen(active ? Color.FromArgb(120, 170, 255) : Color.FromArgb(85, 85, 90), 1f))
+            g.DrawRoundedRectangleCompat(border, r, 8);
+        string fontName = (icon == "T") ? "Segoe UI" : "Segoe UI Symbol";
+        float fontSize = icon == "T" ? 12f : 12f;
+        FontStyle fs = icon == "T" ? FontStyle.Bold : FontStyle.Regular;
+        using var font = new Font(fontName, fontSize, fs);
+        using var fg = new SolidBrush(Color.White);
+        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(icon, font, fg, r, sf);
+        _editorHits.Add(new EditorHitRegion(r, () => { _activeTool = tool; Invalidate(); }, tooltip));
+        return x + size;
+    }
+
+    private int DrawActionButton(Graphics g, int x, int y, int size, string icon, string tooltip, Action action, Color bgColor)
+    {
+        var r = new Rectangle(x, y, size, size);
+        bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
+        Color bg = hover ? ControlPaint.Light(bgColor, 0.15f) : bgColor;
+        using (var b = new SolidBrush(bg))
+            g.FillRoundedRectangleCompat(b, r, 8);
+        using (var border = new Pen(Color.FromArgb(100, 100, 105), 1f))
+            g.DrawRoundedRectangleCompat(border, r, 8);
+        string fontName = icon == "💾" ? "Segoe UI Emoji" : (icon == "OCR" ? "Segoe UI" : "Segoe UI Symbol");
+        float fontSize = icon == "💾" ? 11f : (icon == "OCR" ? 8.5f : 12f);
+        FontStyle style = icon == "OCR" ? FontStyle.Bold : FontStyle.Regular;
+        using var font = new Font(fontName, fontSize, style);
+        using var fg = new SolidBrush(Color.White);
+        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(icon, font, fg, r, sf);
+        _editorHits.Add(new EditorHitRegion(r, action, tooltip));
+        return x + size;
+    }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+
+        if (_editMode)
+        {
+            // Editor toolbar hit test
+            foreach (var hit in _editorHits)
+            {
+                if (hit.Rect.Contains(e.Location))
+                {
+                    CloseTextInput();
+                    hit.Action();
+                    return;
+                }
+            }
+
+            // Resize handles (before drawing inside selection)
+            if (_mode != ClipMode.Freeform)
+            {
+                var handles = GetHandleRects(GetSelectionBounds());
+                for (int i = 0; i < handles.Length; i++)
+                {
+                    var hitRect = Rectangle.Inflate(handles[i], 4, 4);
+                    if (hitRect.Contains(e.Location))
+                    {
+                        CloseTextInput();
+                        _resizingSelection = true;
+                        _activeHandleIndex = i;
+                        _resizeStartSelection = GetSelectionBounds();
+                        _resizeStartMouse = e.Location;
+                        return;
+                    }
+                }
+            }
+
+            // Text move/edit behavior
+            if (GetSelectionBounds().Contains(e.Location))
+            {
+                var hitText = HitTestTextAnnotation(e.Location);
+
+                if (_activeTool == EditorTool.Text)
+                {
+                    if (hitText != null)
+                    {
+                        CloseTextInput();
+                        _draggingAnnotation = hitText;
+                        _dragAnnotationOffset = new PointF(e.Location.X - hitText.Position.X, e.Location.Y - hitText.Position.Y);
+                        _draggingAnnotationActive = false;
+                        _annotationStart = e.Location;
+                        return;
+                    }
+
+                    BeginTextInput(e.Location);
+                    return;
+                }
+
+                // For drawing tools, allow moving an existing text only when the tool is Text (handled above).
+                CloseTextInput();
+                _drawingAnnotation = true;
+                _annotationStart = e.Location;
+                _currentAnnotation = CreateAnnotation(_activeTool, e.Location);
+                Invalidate();
+            }
+            else
+            {
+                CloseTextInput();
+            }
+            return;
+        }
+
+        // Selection phase: toolbar hit test (must take precedence over window selection under the toolbar)
+        if (_closeButtonRect.Contains(e.Location))
+        {
+            Cancel();
+            return;
+        }
+
+        for (int i = 0; i < _modeButtons.Length; i++)
+        {
+            if (_modeButtons[i].Contains(e.Location))
+            {
+                var mode = _modeValues[i];
+                if (mode == ClipMode.Fullscreen)
+                {
+                    // Capture the monitor where the toolbar/mouse currently is.
+                    _mode = ClipMode.Fullscreen;
+                    _dragging = false;
+                    _freeformPoints.Clear();
+                    _hoveredWindow = Rectangle.Empty;
+                    _selection = GetMonitorRectLocal(e.Location);
+                    Invalidate();
+                    FinalizeSelection();
+                    return;
+                }
+
+                SetMode(mode);
+                return;
+            }
+        }
+
+        if (_mode == ClipMode.Fullscreen)
+        {
+            // In fullscreen mode, clicking a monitor captures that monitor.
+            _selection = GetMonitorRectLocal(e.Location);
+            Invalidate();
+            FinalizeSelection();
+            return;
+        }
+
+        if (_mode == ClipMode.Window)
+        {
+            // Do not select windows under the toolbar.
+            if (_toolbarRect.Contains(e.Location)) return;
+
+            var win = GetWindowRectAtScreenPoint(ClientToScreenPoint(e.Location));
+            if (win.Width > 2 && win.Height > 2)
+            {
+                _selection = VirtualToLocal(win);
+                Invalidate();
+                FinalizeSelection();
+            }
+            return;
+        }
+
+        _dragging = true;
+        _start = e.Location;
+        _current = e.Location;
+        if (_mode == ClipMode.Freeform)
+        {
+            _freeformPoints.Clear();
+            _freeformPoints.Add(e.Location);
+        }
+        else
+        {
+            _selection = Rectangle.Empty;
+        }
+        Invalidate();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        _lastMouse = e.Location;
+
+        if (!_editMode)
+        {
+            int newHover = -1;
+            for (int i = 0; i < _modeButtons.Length; i++)
+            {
+                if (_modeButtons[i].Contains(e.Location)) { newHover = i; break; }
+            }
+            bool newHoverClose = _closeButtonRect.Contains(e.Location);
+            if (newHover != _hoverModeIndex || newHoverClose != _hoverClose)
+            {
+                _hoverModeIndex = newHover;
+                _hoverClose = newHoverClose;
+                Invalidate();
+            }
+        }
+
+        if (_editMode)
+        {
+            _lastMouse = e.Location;
+            UpdateEditorHover(e.Location);
+
+            if (_resizingSelection && _activeHandleIndex >= 0)
+            {
+                ApplySelectionResize(e.Location);
+                Invalidate();
+                return;
+            }
+
+            if (_draggingAnnotation != null)
+            {
+                int dx = Math.Abs(e.Location.X - _annotationStart.X);
+                int dy = Math.Abs(e.Location.Y - _annotationStart.Y);
+                if (dx > 3 || dy > 3) _draggingAnnotationActive = true;
+                if (_draggingAnnotationActive)
+                {
+                    RectangleF oldBounds = _draggingAnnotation.BoundsLocal;
+                    float nx = e.Location.X - _dragAnnotationOffset.X;
+                    float ny = e.Location.Y - _dragAnnotationOffset.Y;
+                    var sel = GetSelectionBounds();
+                    nx = Math.Max(sel.Left, Math.Min(sel.Right - 10, nx));
+                    ny = Math.Max(sel.Top, Math.Min(sel.Bottom - 10, ny));
+                    _draggingAnnotation.Position = new PointF(nx, ny);
+                    _draggingAnnotation.RecomputeBounds();
+                    Cursor = Cursors.SizeAll;
+                    InvalidateRectUnion(Rectangle.Ceiling(oldBounds), Rectangle.Ceiling(_draggingAnnotation.BoundsLocal), 24);
+                }
+                return;
+            }
+
+            if (_drawingAnnotation && _currentAnnotation != null)
+            {
+                UpdateAnnotation(_currentAnnotation, e.Location);
+                Invalidate();
+                return;
+            }
+
+            // Cursor feedback / text hover
+            bool overHandle = false;
+            if (_mode != ClipMode.Freeform)
+            {
+                var handles = GetHandleRects(GetSelectionBounds());
+                for (int i = 0; i < handles.Length; i++)
+                {
+                    if (Rectangle.Inflate(handles[i], 4, 4).Contains(e.Location))
+                    {
+                        Cursor = CursorForHandle(i);
+                        overHandle = true;
+                        break;
+                    }
+                }
+            }
+
+            TextAnnotation? hoverText = null;
+            if (!overHandle && !_editorToolbarRect.Contains(e.Location) && GetSelectionBounds().Contains(e.Location))
+            {
+                hoverText = HitTestTextAnnotation(e.Location);
+            }
+
+            if (hoverText != _hoverAnnotation)
+            {
+                _hoverAnnotation = hoverText;
+                Invalidate();
+            }
+
+            if (!overHandle)
+            {
+                if (_activeTool == EditorTool.Text && hoverText != null)
+                    Cursor = Cursors.SizeAll;
+                else if (GetSelectionBounds().Contains(e.Location))
+                    Cursor = _activeTool == EditorTool.Text ? Cursors.IBeam : Cursors.Cross;
+                else
+                    Cursor = Cursors.Default;
+            }
+            return;
+        }
+
+        if (_mode == ClipMode.Window && !_dragging)
+        {
+            // Do not highlight windows under the toolbar; toolbar clicks have precedence.
+            if (_toolbarRect.Contains(e.Location))
+            {
+                if (!_hoveredWindow.IsEmpty)
+                {
+                    _hoveredWindow = Rectangle.Empty;
+                    Invalidate();
+                }
+                return;
+            }
+
+            var win = GetWindowRectAtScreenPoint(ClientToScreenPoint(e.Location));
+            var local = VirtualToLocal(win);
+            if (local != _hoveredWindow)
+            {
+                var old = _hoveredWindow;
+                _hoveredWindow = local;
+                InvalidateRectUnion(old, _hoveredWindow, 70);
+            }
+            return;
+        }
+
+        if (!_dragging) return;
+        _current = e.Location;
+        if (_mode == ClipMode.Freeform)
+        {
+            Point last = _freeformPoints.Count > 0 ? _freeformPoints[_freeformPoints.Count - 1] : e.Location;
+            _freeformPoints.Add(e.Location);
+            var dirty = Rectangle.FromLTRB(Math.Min(last.X, e.Location.X) - 24, Math.Min(last.Y, e.Location.Y) - 24, Math.Max(last.X, e.Location.X) + 24, Math.Max(last.Y, e.Location.Y) + 24);
+            Invalidate(InflateClamp(dirty, 0));
+        }
+        else
+        {
+            var old = _selection;
+            _selection = NormalizeRect(_start, _current);
+            InvalidateRectUnion(old, _selection, 70);
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+
+        if (_editMode)
+        {
+            if (_resizingSelection)
+            {
+                _resizingSelection = false;
+                _activeHandleIndex = -1;
+                Invalidate();
+                return;
+            }
+
+            if (_draggingAnnotation != null)
+            {
+                var ann = _draggingAnnotation;
+                bool moved = _draggingAnnotationActive;
+                _draggingAnnotation = null;
+                _draggingAnnotationActive = false;
+                if (moved)
+                {
+                    ann.RecomputeBounds();
+                    Invalidate();
+                }
+                // If not moved, a double-click will open edit; single click just selects/nothing.
+                return;
+            }
+
+            if (_drawingAnnotation && _currentAnnotation != null)
+            {
+                UpdateAnnotation(_currentAnnotation, e.Location);
+                if (_currentAnnotation.IsValid())
+                    _annotations.Add(_currentAnnotation);
+                _currentAnnotation = null;
+                _drawingAnnotation = false;
+                Invalidate();
+            }
+            return;
+        }
+
+        if (!_dragging) return;
+        _dragging = false;
+
+        if (_mode == ClipMode.Freeform)
+        {
+            if (_freeformPoints.Count > 2)
+            {
+                using var path = new GraphicsPath();
+                path.AddLines(_freeformPoints.ToArray());
+                path.CloseFigure();
+                var bounds = Rectangle.Ceiling(path.GetBounds());
+                _selection = bounds;
+                Invalidate();
+                FinalizeSelection();
+            }
+            else
+            {
+                _freeformPoints.Clear();
+                Invalidate();
+            }
+        }
+        else
+        {
+            _selection = NormalizeRect(_start, _current);
+            Invalidate();
+            if (_selection.Width > 2 && _selection.Height > 2)
+            {
+                FinalizeSelection();
+            }
+        }
+    }
+
+    private void FinalizeSelection()
+    {
+        if (!HasSelection()) return;
+
+        // Clamp selection to screenshot bounds
+        if (_mode != ClipMode.Freeform)
+        {
+            _selection = Rectangle.Intersect(_selection, new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+            if (_selection.Width <= 0 || _selection.Height <= 0) return;
+        }
+        else
+        {
+            using var path = new GraphicsPath();
+            path.AddLines(_freeformPoints.ToArray());
+            path.CloseFigure();
+            _selection = Rectangle.Ceiling(path.GetBounds());
+            _selection = Rectangle.Intersect(_selection, new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+            if (_selection.Width <= 0 || _selection.Height <= 0) return;
+        }
+
+        if (_quickCopyMode)
+        {
+            ConfirmSelection();
+            return;
+        }
+
+        _hasSelectionFinalized = true;
+        _editMode = true;
+        _dragging = false;
+        _hoveredWindow = Rectangle.Empty;
+        Cursor = Cursors.Cross;
+        Invalidate();
+    }
+
+    private Rectangle GetSelectionBounds()
+    {
+        return Rectangle.Intersect(_selection, new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+    }
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (!_editMode || e.Button != MouseButtons.Left) return;
+        if (_editorToolbarRect.Contains(e.Location)) return;
+        if (!GetSelectionBounds().Contains(e.Location)) return;
+
+        var hitText = HitTestTextAnnotation(e.Location);
+        if (hitText != null)
+        {
+            // Close any pending drag/new input before editing existing text.
+            _draggingAnnotation = null;
+            _draggingAnnotationActive = false;
+            CloseTextInput();
+            BeginTextInput(hitText.Position, hitText);
+        }
+    }
+
+    private void ApplySelectionResize(Point mouse)
+    {
+        if (!_resizingSelection || _activeHandleIndex < 0) return;
+        int dx = mouse.X - _resizeStartMouse.X;
+        int dy = mouse.Y - _resizeStartMouse.Y;
+        Rectangle r = _resizeStartSelection;
+
+        switch (_activeHandleIndex)
+        {
+            case 0: r = Rectangle.FromLTRB(r.Left + dx, r.Top + dy, r.Right, r.Bottom); break; // NW
+            case 1: r = Rectangle.FromLTRB(r.Left, r.Top + dy, r.Right, r.Bottom); break;      // N
+            case 2: r = Rectangle.FromLTRB(r.Left, r.Top + dy, r.Right + dx, r.Bottom); break;  // NE
+            case 3: r = Rectangle.FromLTRB(r.Left, r.Top, r.Right + dx, r.Bottom); break;       // E
+            case 4: r = Rectangle.FromLTRB(r.Left, r.Top, r.Right + dx, r.Bottom + dy); break;  // SE
+            case 5: r = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom + dy); break;       // S
+            case 6: r = Rectangle.FromLTRB(r.Left + dx, r.Top, r.Right, r.Bottom + dy); break;  // SW
+            case 7: r = Rectangle.FromLTRB(r.Left + dx, r.Top, r.Right, r.Bottom); break;       // W
+        }
+
+        r = NormalizeRect(new Point(r.Left, r.Top), new Point(r.Right, r.Bottom));
+        r.Intersect(new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+        if (r.Width < 10 || r.Height < 10) return;
+        _selection = r;
+    }
+
+    private void UpdateEditorHover(Point location)
+    {
+        EditorHitRegion? hit = null;
+        foreach (var h in _editorHits)
+        {
+            if (h.Rect.Contains(location)) { hit = h; break; }
+        }
+        if (!ReferenceEquals(hit, _hoverEditorHit))
+        {
+            _hoverEditorHit = hit;
+            _hoverTooltip = hit?.Tooltip;
+            Invalidate();
+        }
+    }
+
+    private TextAnnotation? HitTestTextAnnotation(Point location)
+    {
+        for (int i = _annotations.Count - 1; i >= 0; i--)
+        {
+            if (_annotations[i] is TextAnnotation ta)
+            {
+                var b = ta.BoundsLocal;
+                if (b.Width <= 1 || b.Height <= 1)
+                {
+                    using var font = new Font("Segoe UI", ta.FontSize, FontStyle.Bold, GraphicsUnit.Point);
+                    Size s = TextRenderer.MeasureText(string.IsNullOrEmpty(ta.Text) ? " " : ta.Text, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+                    b = new RectangleF(ta.Position.X, ta.Position.Y, s.Width, s.Height);
+                }
+                b.Inflate(6, 4);
+                if (b.Contains(location)) return ta;
+            }
+        }
+        return null;
+    }
+
+    private void DrawTextHoverFrame(Graphics g)
+    {
+        if (!_editMode || _hoverAnnotation == null || _textInput != null) return;
+        if (_activeTool != EditorTool.Text) return;
+        if (_editorToolbarRect.Contains(_lastMouse)) return;
+        var b = _hoverAnnotation.BoundsLocal;
+        if (b.Width <= 0 || b.Height <= 0) return;
+        b.Inflate(4, 3);
+        using var pen = new Pen(Color.FromArgb(180, 90, 160, 255), 1f) { DashStyle = DashStyle.Dash };
+        g.DrawRectangle(pen, b.X, b.Y, b.Width, b.Height);
+    }
+
+    private void DrawLiveTextInput(Graphics g)
+    {
+        if (_textInput == null) return;
+
+        string text = _textInput.Text ?? string.Empty;
+        string display = text.Length == 0 ? " " : text;
+        float fontSize = Math.Max(12f, 12f + _activeThickness * 3f);
+        using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Point);
+        PointF p = new PointF(_textInputLocation.X, _textInputLocation.Y);
+
+        // Measure text for frame/caret.
+        string measureText = text.Length == 0 ? "Text eingeben..." : text;
+        Size textSize = TextRenderer.MeasureText(g, measureText, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+        int caretIndex = Math.Clamp(_textInput.SelectionStart, 0, text.Length);
+        string beforeCaret = text.Substring(0, caretIndex);
+        int caretX = 0;
+        if (beforeCaret.Length > 0)
+        {
+            Size beforeSize = TextRenderer.MeasureText(g, beforeCaret, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+            caretX = beforeSize.Width;
+        }
+
+        RectangleF frame = new RectangleF(p.X - 3, p.Y - 2, Math.Max(40, textSize.Width + 10), Math.Max(font.Height + 4, textSize.Height + 6));
+
+        // Dashed frame
+        using (var frameBg = new SolidBrush(Color.FromArgb(40, 0, 0, 0)))
+            g.FillRectangle(frameBg, frame);
+        using (var dashPen = new Pen(Color.FromArgb(180, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash })
+            g.DrawRectangle(dashPen, frame.X, frame.Y, frame.Width, frame.Height);
+
+        // Draw text with shadow/outline like final annotation.
+        Color annColor = EnsureOpaque(_activeColor);
+        Color back = GetTextInputBackColor(Point.Round(_textInputLocation));
+        if (ColorLuma(annColor) > 160 && ColorLuma(back) > 160) annColor = Color.FromArgb(30, 30, 30);
+        if (ColorLuma(annColor) < 90 && ColorLuma(back) < 90) annColor = Color.FromArgb(245, 245, 245);
+
+        if (text.Length > 0)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    using var shadow = new SolidBrush(Color.FromArgb(210, 0, 0, 0));
+                    g.DrawString(text, font, shadow, p.X + dx, p.Y + dy);
+                }
+            }
+            using var fg = new SolidBrush(annColor);
+            g.DrawString(text, font, fg, p);
+        }
+        else
+        {
+            // Placeholder hint
+            using var hintBrush = new SolidBrush(Color.FromArgb(160, 255, 255, 255));
+            using var hintFont = new Font("Segoe UI", Math.Max(10f, fontSize * 0.7f), FontStyle.Italic, GraphicsUnit.Point);
+            g.DrawString("Text eingeben...", hintFont, hintBrush, p);
+        }
+
+        // Caret
+        if (_caretVisible)
+        {
+            float cx = p.X + caretX;
+            using var caretPen = new Pen(annColor, 1.5f);
+            g.DrawLine(caretPen, cx, p.Y + 1, cx, p.Y + font.Height - 1);
+        }
+    }
+
+    private void BeginTextInput(PointF location, TextAnnotation? existing = null)
+    {
+        CloseTextInput();
+
+        _editingAnnotationOriginal = existing;
+        _textInputLocation = location;
+        if (existing != null)
+        {
+            _activeColor = existing.Color;
+            _activeThickness = existing.Thickness;
+            _textInputLocation = existing.Position;
+            _annotations.Remove(existing); // remove while editing; restored on cancel or replaced on commit
+        }
+
+        float fontSize = Math.Max(12f, 12f + _activeThickness * 3f);
+        Color textBack = GetTextInputBackColor(Point.Round(_textInputLocation));
+        Color textFore = EnsureOpaque(_activeColor);
+        if (ColorLuma(textFore) > 160 && ColorLuma(textBack) > 160) textFore = Color.FromArgb(30, 30, 30);
+        if (ColorLuma(textFore) < 90 && ColorLuma(textBack) < 90) textFore = Color.FromArgb(245, 245, 245);
+
+        _textInput = new TextBox
+        {
+            BorderStyle = BorderStyle.None,
+            BackColor = textBack,
+            ForeColor = textFore,
+            Font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Point),
+            Location = new Point(-10000, -10000),
+            Size = new Size(1, 1),
+            TabStop = false,
+            AcceptsReturn = false,
+            Text = existing?.Text ?? string.Empty
+        };
+        _textInput.TextChanged += (_, _) => Invalidate();
+        _textInput.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                CancelTextInput();
+            }
+            else if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                CloseTextInput();
+            }
+        };
+        _textInput.KeyUp += (_, _) => Invalidate();
+        _textInput.LostFocus += (_, _) =>
+        {
+            if (_textInput != null && !IsDisposed)
+                CloseTextInput();
+        };
+        Controls.Add(_textInput);
+        _textInput.BringToFront();
+        _textInput.Focus();
+        _textInput.SelectionStart = _textInput.TextLength;
+        _textInput.SelectionLength = 0;
+
+        _caretVisible = true;
+        _caretTimer?.Dispose();
+        _caretTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        _caretTimer.Tick += (_, _) => { _caretVisible = !_caretVisible; if (_textInput != null) Invalidate(); };
+        _caretTimer.Start();
+        Invalidate();
+    }
+    private void CommitTextInput()
+    {
+        if (_textInput == null) return;
+        string text = _textInput.Text;
+        var input = _textInput;
+        _textInput = null;
+        _caretTimer?.Stop();
+        _caretTimer?.Dispose();
+        _caretTimer = null;
+        _caretVisible = true;
+        if (Controls.Contains(input)) Controls.Remove(input);
+        input.Dispose();
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            Color annColor = EnsureOpaque(_activeColor);
+            Color back = GetTextInputBackColor(Point.Round(_textInputLocation));
+            if (ColorLuma(annColor) > 160 && ColorLuma(back) > 160) annColor = Color.FromArgb(30, 30, 30);
+            if (ColorLuma(annColor) < 90 && ColorLuma(back) < 90) annColor = Color.FromArgb(245, 245, 245);
+            _annotations.Add(new TextAnnotation(annColor, _activeThickness, _textInputLocation, text.TrimEnd()));
+        }
+        else if (_editingAnnotationOriginal != null)
+        {
+            // Empty text while editing existing = delete it (no restore)
+        }
+        _editingAnnotationOriginal = null;
+        try { Activate(); Focus(); } catch { }
+        Invalidate();
+    }
+    private void CancelTextInput()
+    {
+        if (_textInput == null) return;
+        var input = _textInput;
+        _textInput = null;
+        _caretTimer?.Stop();
+        _caretTimer?.Dispose();
+        _caretTimer = null;
+        _caretVisible = true;
+        if (Controls.Contains(input)) Controls.Remove(input);
+        input.Dispose();
+
+        // Restore original if we were editing an existing annotation.
+        if (_editingAnnotationOriginal != null)
+        {
+            _annotations.Add(_editingAnnotationOriginal);
+            _editingAnnotationOriginal = null;
+        }
+        try { Activate(); Focus(); } catch { }
+        Invalidate();
+    }
+
+    private void CloseTextInput()
+    {
+        if (_textInput == null) return;
+        if (string.IsNullOrWhiteSpace(_textInput.Text))
+            CancelTextInput();
+        else
+            CommitTextInput();
+    }
+    private Annotation CreateAnnotation(EditorTool tool, Point p)
+    {
+        return tool switch
+        {
+            EditorTool.Pen => new PenAnnotation(_activeColor, _activeThickness, p),
+            EditorTool.Arrow => new ArrowAnnotation(_activeColor, _activeThickness, p, p),
+            EditorTool.Rect => new RectAnnotation(_activeColor, _activeThickness, p, p),
+            EditorTool.Pixelate => new PixelateAnnotation(p, p),
+            EditorTool.Text => new PenAnnotation(_activeColor, _activeThickness, p), // unused fallback
+            _ => new PenAnnotation(_activeColor, _activeThickness, p)
+        };
+    }
+
+    private static void UpdateAnnotation(Annotation ann, Point p)
+    {
+        switch (ann)
+        {
+            case PenAnnotation pen:
+                pen.Points.Add(p);
+                break;
+            case ArrowAnnotation arrow:
+                arrow.End = p;
+                break;
+            case RectAnnotation rect:
+                rect.End = p;
+                break;
+            case PixelateAnnotation pix:
+                pix.End = p;
+                break;
+        }
+    }
+
+    private void DrawAnnotations(Graphics g, bool preview)
+    {
+        foreach (var ann in _annotations)
+            ann.Draw(g, _screenshot, preview ? Point.Empty : new Point(_selection.Left, _selection.Top), preview);
+        if (_currentAnnotation != null)
+            _currentAnnotation.Draw(g, _screenshot, preview ? Point.Empty : new Point(_selection.Left, _selection.Top), preview);
+    }
+
+    private void Undo()
+    {
+        if (_annotations.Count == 0) return;
+        _annotations.RemoveAt(_annotations.Count - 1);
+        Invalidate();
+    }
+
+    private Bitmap RenderResult()
+    {
+        Bitmap result;
+        var sel = GetSelectionBounds();
+        if (sel.Width <= 0 || sel.Height <= 0) throw new InvalidOperationException("Keine Auswahl.");
+
+        if (_mode == ClipMode.Freeform && _freeformPoints.Count > 2)
+        {
+            using var path = new GraphicsPath();
+            path.AddLines(_freeformPoints.ToArray());
+            path.CloseFigure();
+            var bounds = Rectangle.Ceiling(path.GetBounds());
+            bounds = Rectangle.Intersect(bounds, new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+            if (bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidOperationException("Keine Auswahl.");
+            result = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(result))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                var state = g.Save();
+                g.TranslateTransform(-bounds.Left, -bounds.Top);
+                g.SetClip(path);
+                g.DrawImageUnscaled(_screenshot, 0, 0);
+                // Draw annotations in local coords, then translated by -bounds
+                foreach (var ann in _annotations)
+                    ann.Draw(g, _screenshot, Point.Empty, false);
+                g.Restore(state);
+            }
+            return result;
+        }
+        else
+        {
+            result = new Bitmap(sel.Width, sel.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(result))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.DrawImage(_screenshot, new Rectangle(0, 0, sel.Width, sel.Height), sel, GraphicsUnit.Pixel);
+                foreach (var ann in _annotations)
+                    ann.Draw(g, _screenshot, new Point(sel.Left, sel.Top), false);
+            }
+            return result;
+        }
+    }
+
+    private void ConfirmSelection()
+    {
+        if (!HasSelection()) return;
+        Bitmap? result = null;
+        try
+        {
+            result = RenderResult();
+            // Copy first; dispose the bitmap only after clipboard transfer completed.
+            CopyToClipboardWithRetry(result);
+            _notify?.Invoke("Screenshot in Zwischenablage kopiert.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Kopieren fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            result?.Dispose();
+            CloseImmediately();
+        }
+    }
+
+    private async Task RunOcrAsync()
+    {
+        if (_ocrBusy || !HasSelection()) return;
+        CloseTextInput();
+        _ocrBusy = true;
+        Invalidate();
+        Bitmap? result = null;
+        Windows.Graphics.Imaging.SoftwareBitmap? softwareBitmap = null;
+        try
+        {
+            result = RenderResult();
+            softwareBitmap = CreateSoftwareBitmap(result);
+
+            var engine = Windows.Media.Ocr.OcrEngine.TryCreateFromUserProfileLanguages();
+            if (engine == null)
+            {
+                engine = Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("en-US"));
+            }
+            if (engine == null)
+            {
+                engine = Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("de-DE"));
+            }
+            if (engine == null)
+            {
+                _notify?.Invoke("OCR nicht verfügbar (keine Sprachdaten).");
+                return;
+            }
+
+            var ocrResult = await engine.RecognizeAsync(softwareBitmap);
+            string text = (ocrResult?.Text ?? string.Empty).Trim();
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                _notify?.Invoke("Kein Text im Screenshot erkannt.");
+                return;
+            }
+
+            CopyTextToClipboardWithRetry(text);
+            _notify?.Invoke("Text aus Screenshot in Zwischenablage kopiert.");
+            CloseImmediately();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this, "OCR fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        finally
+        {
+            softwareBitmap?.Dispose();
+            result?.Dispose();
+            _ocrBusy = false;
+            if (!IsDisposed) Invalidate();
+        }
+    }
+
+    private static Windows.Graphics.Imaging.SoftwareBitmap CreateSoftwareBitmap(Bitmap bitmap)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        BitmapData? data = null;
+        try
+        {
+            data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            int size = Math.Abs(data.Stride) * data.Height;
+            byte[] bytes = new byte[size];
+            Marshal.Copy(data.Scan0, bytes, 0, size);
+
+            int expectedStride = bitmap.Width * 4;
+            byte[] pixels;
+
+            if (data.Stride == expectedStride)
+            {
+                pixels = bytes;
+            }
+            else if (data.Stride > 0)
+            {
+                // Positive stride but padded - compact to contiguous rows.
+                pixels = new byte[expectedStride * bitmap.Height];
+                for (int y = 0; y < bitmap.Height; y++)
+                {
+                    Buffer.BlockCopy(bytes, y * data.Stride, pixels, y * expectedStride, expectedStride);
+                }
+            }
+            else
+            {
+                // Rare bottom-up bitmap: flip to top-down contiguous rows.
+                int srcStride = -data.Stride;
+                pixels = new byte[expectedStride * bitmap.Height];
+                for (int y = 0; y < bitmap.Height; y++)
+                {
+                    int srcRow = (bitmap.Height - 1 - y) * srcStride;
+                    Buffer.BlockCopy(bytes, srcRow, pixels, y * expectedStride, expectedStride);
+                }
+            }
+
+            var ibuffer = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(pixels);
+            var softwareBitmap = Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromBuffer(
+                ibuffer,
+                Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                bitmap.Width,
+                bitmap.Height,
+                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+            return softwareBitmap;
+        }
+        finally
+        {
+            if (data != null) bitmap.UnlockBits(data);
+        }
+    }
+
+    private static void CopyTextToClipboardWithRetry(string text)
+    {
+        int[] delaysMs = [20, 30, 40, 50, 60, 70, 80, 90, 100, 100, 100, 100];
+        Exception? last = null;
+        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
+        {
+            try
+            {
+                Clipboard.SetDataObject(text, copy: true);
+                return;
+            }
+            catch (ExternalException ex)
+            {
+                last = ex;
+                try { Application.DoEvents(); } catch { }
+                Thread.Sleep(delaysMs[attempt]);
+            }
+        }
+        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
+        {
+            try
+            {
+                Clipboard.Clear();
+                Clipboard.SetText(text);
+                return;
+            }
+            catch (ExternalException ex)
+            {
+                last = ex;
+                try { Application.DoEvents(); } catch { }
+                Thread.Sleep(delaysMs[attempt]);
+            }
+        }
+        throw last ?? new ExternalException("Clipboard set failed.");
+    }
+
+    private void SaveToFile()
+    {
+        if (!HasSelection()) return;
+        Bitmap? result = null;
+        try
+        {
+            result = RenderResult();
+            string folder = _settings.ResolveSaveFolder();
+            Directory.CreateDirectory(folder);
+            string fileName = $"Screenshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png";
+            string path = Path.Combine(folder, fileName);
+            int i = 1;
+            while (File.Exists(path))
+            {
+                path = Path.Combine(folder, $"Screenshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{i}.png");
+                i++;
+            }
+            result.Save(path, ImageFormat.Png);
+            _notify?.Invoke($"Screenshot gespeichert: {Path.GetFileName(path)}");
+            CloseImmediately();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Speichern fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            result?.Dispose();
+        }
+    }
+
+    private static void CopyToClipboardWithRetry(Bitmap bitmap)
+    {
+        // 12 attempts with increasing delay (20 ms to 100 ms).
+        int[] delaysMs = [20, 30, 40, 50, 60, 70, 80, 90, 100, 100, 100, 100];
+        Exception? last = null;
+
+        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
+        {
+            try
+            {
+                TrySetClipboardDataObject(bitmap);
+                return;
+            }
+            catch (ExternalException ex)
+            {
+                // Clipboard busy (e.g. CLIPBRD_E_CANT_OPEN) - pump messages and retry.
+                last = ex;
+                try { Application.DoEvents(); } catch { /* best effort */ }
+                Thread.Sleep(delaysMs[attempt]);
+            }
+        }
+
+        // Fallback: direct SetImage if DataObject path keeps failing.
+        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
+        {
+            try
+            {
+                Clipboard.Clear();
+                Clipboard.SetImage(bitmap);
+                return;
+            }
+            catch (ExternalException ex)
+            {
+                last = ex;
+                try { Application.DoEvents(); } catch { /* best effort */ }
+                Thread.Sleep(delaysMs[attempt]);
+            }
+        }
+
+        throw last ?? new ExternalException("Clipboard set failed.");
+    }
+
+    private static void TrySetClipboardDataObject(Bitmap bitmap)
+    {
+        var data = new DataObject();
+        // Bitmap for apps that expect CF_BITMAP / DIB.
+        data.SetImage(bitmap);
+
+        // PNG for apps that prefer PNG (preserves transparency for freeform).
+        // Keep the PNG bytes/stream alive until SetDataObject(copy: true) completes.
+        using var pngEncodeStream = new MemoryStream();
+        bitmap.Save(pngEncodeStream, ImageFormat.Png);
+        byte[] pngBytes = pngEncodeStream.ToArray();
+        using var pngStream = new MemoryStream(pngBytes, writable: false);
+        data.SetData("PNG", false, pngStream);
+
+        // copy: true flushes via OleFlushClipboard(), so data survives after this form closes/disposes.
+        Clipboard.SetDataObject(data, copy: true);
+    }
+    private void InvalidateRectUnion(Rectangle a, Rectangle b, int inflate)
+    {
+        if (a.Width <= 0 && a.Height <= 0) { Invalidate(InflateClamp(b, inflate)); return; }
+        if (b.Width <= 0 && b.Height <= 0) { Invalidate(InflateClamp(a, inflate)); return; }
+        Invalidate(InflateClamp(Rectangle.Union(a, b), inflate));
+    }
+
+    private Rectangle InflateClamp(Rectangle r, int inflate)
+    {
+        r.Inflate(inflate, inflate);
+        r.Intersect(new Rectangle(0, 0, Math.Max(1, ClientSize.Width), Math.Max(1, ClientSize.Height)));
+        if (r.Width <= 0 || r.Height <= 0) r = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+        return r;
+    }
+
+    private static Rectangle NormalizeRect(Point a, Point b)
+    {
+        int x = Math.Min(a.X, b.X);
+        int y = Math.Min(a.Y, b.Y);
+        int w = Math.Abs(a.X - b.X);
+        int h = Math.Abs(a.Y - b.Y);
+        return new Rectangle(x, y, w, h);
+    }
+
+    private static Color EnsureOpaque(Color c)
+    {
+        if (c.A == 255) return c;
+        // WinForms controls do not support transparent BackColor; force opaque.
+        return Color.FromArgb(255, c.R, c.G, c.B);
+    }
+
+    private static int ColorLuma(Color c) => (c.R * 30 + c.G * 59 + c.B * 11) / 100;
+
+    private Color GetTextInputBackColor(Point location)
+    {
+        try
+        {
+            int sampleSize = 24;
+            int x0 = Math.Max(0, location.X - sampleSize / 2);
+            int y0 = Math.Max(0, location.Y - sampleSize / 2);
+            int x1 = Math.Min(_screenshot.Width, x0 + sampleSize);
+            int y1 = Math.Min(_screenshot.Height, y0 + sampleSize);
+            if (x1 <= x0 || y1 <= y0) return Color.FromArgb(24, 24, 24);
+
+            long sum = 0;
+            int count = 0;
+            for (int y = y0; y < y1; y += 2)
+            {
+                for (int x = x0; x < x1; x += 2)
+                {
+                    Color p = _screenshot.GetPixel(x, y);
+                    sum += (p.R * 30 + p.G * 59 + p.B * 11) / 100;
+                    count++;
+                }
+            }
+            if (count == 0) return Color.FromArgb(24, 24, 24);
+            int avg = (int)(sum / count);
+            return avg > 140 ? Color.FromArgb(24, 24, 24) : Color.FromArgb(248, 248, 248);
+        }
+        catch
+        {
+            return Color.FromArgb(24, 24, 24);
+        }
+    }
+
+    private Point ClientToScreenPoint(Point local)
+    {
+        // In PerMonitorV2 physical mode, client coords match the bitmap/virtual-screen coords.
+        return new Point(local.X + _virtualBounds.Left, local.Y + _virtualBounds.Top);
+    }
+
+    private Rectangle VirtualToLocal(Rectangle r)
+    {
+        return new Rectangle(r.X - _virtualBounds.Left, r.Y - _virtualBounds.Top, r.Width, r.Height);
+    }
+
+    private Rectangle GetMonitorRectLocal(Point localPoint)
+    {
+        try
+        {
+            Point screenPoint = ClientToScreenPoint(localPoint);
+            var screen = Screen.FromPoint(screenPoint);
+            Rectangle local = VirtualToLocal(screen.Bounds);
+            local.Intersect(new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
+            if (local.Width > 0 && local.Height > 0)
+                return local;
+        }
+        catch
+        {
+            // Fall back to the full virtual screen.
+        }
+
+        return new Rectangle(0, 0, _screenshot.Width, _screenshot.Height);
+    }
+
+    private Rectangle GetWindowRectAtScreenPoint(Point screenPoint)
+    {
+        Rectangle found = Rectangle.Empty;
+
+        // EnumWindows returns top-level windows in Z-order (topmost first).
+        // This avoids the unreliability of WS_EX_TRANSPARENT + WindowFromPoint on a TopMost overlay.
+        // Important: do NOT filter by WS_POPUP/captionless styles here. Borderless fullscreen
+        // windows (games, fullscreen video players, borderless browser fullscreen) are often
+        // WS_POPUP and must still be selectable in window mode.
+        EnumWindows((hwnd, _) =>
+        {
+            if (hwnd == Handle) return true;
+            if (!IsWindowVisible(hwnd)) return true;
+            if (IsIconic(hwnd)) return true;
+            if (IsToolWindow(hwnd)) return true;
+            if (IsCloaked(hwnd)) return true;
+
+            if (!TryGetWindowBounds(hwnd, out Rectangle bounds)) return true;
+            bounds.Intersect(_virtualBounds);
+            if (bounds.Width <= 0 || bounds.Height <= 0) return true;
+
+            if (bounds.Contains(screenPoint))
+            {
+                found = bounds;
+                return false; // stop at the topmost matching window
+            }
+
+            return true;
+        }, IntPtr.Zero);
+
+        return found;
+    }
+
+    private static bool IsToolWindow(IntPtr hwnd)
+    {
+        int exStyle = GetWindowLongSafe(hwnd, GWL_EXSTYLE);
+        return (exStyle & WS_EX_TOOLWINDOW) != 0;
+    }
+
+    private static bool IsCloaked(IntPtr hwnd)
+    {
+        int hr = DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int));
+        return hr == 0 && cloaked != 0;
+    }
+
+    private static bool TryGetWindowBounds(IntPtr hwnd, out Rectangle bounds)
+    {
+        // Prefer DWMWA_EXTENDED_FRAME_BOUNDS to get the visible bounds (excludes DWM drop shadows).
+        int hr = DwmGetWindowAttributeRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT rect, Marshal.SizeOf<RECT>());
+        if (hr != 0)
+        {
+            if (!GetWindowRect(hwnd, out rect))
+            {
+                bounds = Rectangle.Empty;
+                return false;
+            }
+        }
+
+        bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        return bounds.Width > 0 && bounds.Height > 0;
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+        _uiAnimTimer?.Stop();
+        _uiAnimTimer?.Dispose();
+        _uiAnimTimer = null;
+        _caretTimer?.Stop();
+        _caretTimer?.Dispose();
+        _caretTimer = null;
+        _screenshot.Dispose();
+        _darkened.Dispose();
+    }
+
+    // Win32 interop
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int DWMWA_CLOAKED = 14;
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
+    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_TOPMOST = 0x00000008;
+    private const int SW_SHOW = 5;
+    private const uint ASFW_ANY = 0xFFFFFFFF;
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetActiveWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int DwmGetWindowAttributeRect(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int DwmGetWindowAttributeInt(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    private static int GetWindowLongSafe(IntPtr hWnd, int nIndex)
+    {
+        if (IntPtr.Size == 8) return (int)GetWindowLongPtr64(hWnd, nIndex);
+        return GetWindowLong32(hWnd, nIndex);
+    }
+}
+
+internal enum EditorTool { Pen, Arrow, Rect, Pixelate, Text }
+
+internal sealed class EditorHitRegion
+{
+    public Rectangle Rect { get; }
+    public Action Action { get; }
+    public string? Tooltip { get; }
+    public EditorHitRegion(Rectangle rect, Action action, string? tooltip = null) { Rect = rect; Action = action; Tooltip = tooltip; }
+}
+
+internal abstract class Annotation
+{
+    public EditorTool Tool { get; }
+    public Color Color { get; }
+    public float Thickness { get; }
+    protected Annotation(EditorTool tool, Color color, float thickness) { Tool = tool; Color = color; Thickness = thickness; }
+    public abstract bool IsValid();
+    public abstract void Draw(Graphics g, Bitmap source, Point offsetForFinal, bool preview);
+}
+
+internal sealed class PenAnnotation : Annotation
+{
+    public List<Point> Points { get; } = new();
+    public PenAnnotation(Color color, float thickness, Point start) : base(EditorTool.Pen, color, thickness)
+    {
+        Points.Add(start);
+    }
+    public override bool IsValid() => Points.Count > 1;
+    public override void Draw(Graphics g, Bitmap source, Point offsetForFinal, bool preview)
+    {
+        if (Points.Count < 2) return;
+        Point[] pts;
+        if (offsetForFinal == Point.Empty)
+        {
+            pts = Points.ToArray();
+        }
+        else
+        {
+            pts = new Point[Points.Count];
+            for (int i = 0; i < Points.Count; i++)
+                pts[i] = new Point(Points[i].X - offsetForFinal.X, Points[i].Y - offsetForFinal.Y);
+        }
+        using var pen = new Pen(Color, Thickness) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, pts);
+    }
+}
+
+internal sealed class ArrowAnnotation : Annotation
+{
+    public Point Start;
+    public Point End;
+    public ArrowAnnotation(Color color, float thickness, Point start, Point end) : base(EditorTool.Arrow, color, thickness)
+    { Start = start; End = end; }
+    public override bool IsValid() => Math.Abs(Start.X - End.X) + Math.Abs(Start.Y - End.Y) > 4;
+    public override void Draw(Graphics g, Bitmap source, Point offsetForFinal, bool preview)
+    {
+        var s = new Point(Start.X - offsetForFinal.X, Start.Y - offsetForFinal.Y);
+        var e = new Point(End.X - offsetForFinal.X, End.Y - offsetForFinal.Y);
+        using var pen = new Pen(Color, Thickness) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        float head = Math.Max(8, Thickness * 3.5f);
+        using (var cap = new AdjustableArrowCap(head * 0.55f, head))
+        {
+            pen.CustomEndCap = cap;
+            g.DrawLine(pen, s, e);
+        }
+    }
+}
+
+internal sealed class RectAnnotation : Annotation
+{
+    public Point Start;
+    public Point End;
+    public RectAnnotation(Color color, float thickness, Point start, Point end) : base(EditorTool.Rect, color, thickness)
+    { Start = start; End = end; }
+    public override bool IsValid()
+    {
+        var r = Normalize(Start, End);
+        return r.Width > 2 && r.Height > 2;
+    }
+    public override void Draw(Graphics g, Bitmap source, Point offsetForFinal, bool preview)
+    {
+        var r = Normalize(new Point(Start.X - offsetForFinal.X, Start.Y - offsetForFinal.Y),
+                          new Point(End.X - offsetForFinal.X, End.Y - offsetForFinal.Y));
+        if (r.Width <= 0 || r.Height <= 0) return;
+        using var pen = new Pen(Color, Thickness) { LineJoin = LineJoin.Round };
+        g.DrawRectangle(pen, r);
+    }
+    private static Rectangle Normalize(Point a, Point b)
+        => new Rectangle(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+}
+
+internal sealed class PixelateAnnotation : Annotation
+{
+    public Point Start;
+    public Point End;
+    public PixelateAnnotation(Point start, Point end) : base(EditorTool.Pixelate, Color.Transparent, 0)
+    { Start = start; End = end; }
+    public override bool IsValid()
+    {
+        var r = Normalize(Start, End);
+        return r.Width > 3 && r.Height > 3;
+    }
+    public override void Draw(Graphics g, Bitmap source, Point offsetForFinal, bool preview)
+    {
+        // In preview mode, coordinates are in screenshot/local space and we sample from source directly.
+        // In final mode, coordinates are in result-bitmap space (offset applied) and we sample from source
+        // by mapping back to source coordinates.
+        Rectangle rLocal = Normalize(Start, End);
+        Rectangle rDraw = Normalize(new Point(Start.X - offsetForFinal.X, Start.Y - offsetForFinal.Y),
+                                    new Point(End.X - offsetForFinal.X, End.Y - offsetForFinal.Y));
+        if (rDraw.Width <= 0 || rDraw.Height <= 0) return;
+
+        Rectangle sample = rLocal;
+        sample.Intersect(new Rectangle(0, 0, source.Width, source.Height));
+        if (sample.Width <= 0 || sample.Height <= 0) return;
+
+        int pixelSize = Math.Max(6, Math.Min(sample.Width, sample.Height) / 12);
+        pixelSize = Math.Max(6, pixelSize);
+        int sw = Math.Max(1, sample.Width / pixelSize);
+        int sh = Math.Max(1, sample.Height / pixelSize);
+
+        using var tiny = new Bitmap(sw, sh);
+        using (var tg = Graphics.FromImage(tiny))
+        {
+            tg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            tg.PixelOffsetMode = PixelOffsetMode.Half;
+            tg.DrawImage(source, new Rectangle(0, 0, sw, sh), sample, GraphicsUnit.Pixel);
+        }
+
+        var state = g.Save();
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.SmoothingMode = SmoothingMode.None;
+        g.DrawImage(tiny, rDraw, new Rectangle(0, 0, sw, sh), GraphicsUnit.Pixel);
+        g.Restore(state);
+    }
+    private static Rectangle Normalize(Point a, Point b)
+        => new Rectangle(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+}
+
+internal sealed class TextAnnotation : Annotation
+{
+    public PointF Position;
+    public string Text;
+    public float FontSize;
+    public RectangleF BoundsLocal;
+
+    public TextAnnotation(Color color, float thickness, PointF position, string text) : base(EditorTool.Text, color, thickness)
+    {
+        Position = position;
+        Text = text;
+        FontSize = Math.Max(12f, 12f + thickness * 3f);
+        RecomputeBounds();
+    }
+
+    public override bool IsValid() => !string.IsNullOrWhiteSpace(Text);
+
+    public void RecomputeBounds()
+    {
+        using var font = new Font("Segoe UI", FontSize, FontStyle.Bold, GraphicsUnit.Point);
+        // Use a large layout area; MeasureString gives needed size.
+        SizeF size = TextRenderer.MeasureText(string.IsNullOrEmpty(Text) ? " " : Text, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+        BoundsLocal = new RectangleF(Position.X, Position.Y, Math.Max(10, size.Width), Math.Max(10, size.Height));
+    }
+
+    public override void Draw(Graphics g, Bitmap source, Point offsetForFinal, bool preview)
+    {
+        if (string.IsNullOrEmpty(Text)) return;
+        var p = new PointF(Position.X - offsetForFinal.X, Position.Y - offsetForFinal.Y);
+        using var font = new Font("Segoe UI", FontSize, FontStyle.Bold, GraphicsUnit.Point);
+        // Dark outline/shadow for readability on bright and dark backgrounds.
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                using var shadow = new SolidBrush(Color.FromArgb(210, 0, 0, 0));
+                g.DrawString(Text, font, shadow, p.X + dx, p.Y + dy);
+            }
+        }
+        using var fg = new SolidBrush(Color);
+        g.DrawString(Text, font, fg, p);
+
+        // Keep bounds in sync (local coords)
+        RecomputeBounds();
+    }
+}
+
+internal static class GraphicsExt
+{
+    public static void FillRoundedRectangleCompat(this Graphics g, Brush brush, Rectangle r, int radius)
+    {
+        using var path = Rounded(r, radius);
+        g.FillPath(brush, path);
+    }
+
+    public static void DrawRoundedRectangleCompat(this Graphics g, Pen pen, Rectangle r, int radius)
+    {
+        using var path = Rounded(r, radius);
+        g.DrawPath(pen, path);
+    }
+
+    private static GraphicsPath Rounded(Rectangle r, int radius)
+    {
+        int d = radius * 2;
+        var path = new GraphicsPath();
+        if (d > r.Width) d = r.Width;
+        if (d > r.Height) d = r.Height;
+        if (d <= 0)
+        {
+            path.AddRectangle(r);
+            return path;
+        }
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

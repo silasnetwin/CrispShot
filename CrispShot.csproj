@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <AssemblyName>CrispShot</AssemblyName>
+    <RootNamespace>CrispShot</RootNamespace>
+    <AssemblyTitle>CrispShot</AssemblyTitle>
+    <Product>CrispShot</Product>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+</Project>
