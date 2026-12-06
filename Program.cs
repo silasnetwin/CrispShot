@@ -100,11 +100,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private ContextMenuStrip BuildMenu()
     {
         return TrayMenu.Create(
-            new TrayMenuItem("Screenshot aufnehmen", TrayIconKind.Camera, StartCapture, shortcutHint: _settings.Hotkey.DisplayString(), bold: true),
-            new TrayMenuItem("Screenshot-Ordner öffnen", TrayIconKind.Folder, OpenSaveFolder),
-            new TrayMenuItem("Einstellungen...", TrayIconKind.Settings, ShowSettings),
+            new TrayMenuItem("Screenshot aufnehmen", StartCapture, shortcutHint: TrayMenu.FormatShortcut(_settings.Hotkey.DisplayString())),
+            new TrayMenuItem("Screenshot-Ordner öffnen", OpenSaveFolder),
             TrayMenu.Separator(),
-            new TrayMenuItem("Beenden", TrayIconKind.Power, ExitApp)
+            new TrayMenuItem("Einstellungen...", ShowSettings),
+            TrayMenu.Separator(),
+            new TrayMenuItem("Beenden", ExitApp)
         );
     }
 
