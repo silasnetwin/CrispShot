@@ -19,9 +19,21 @@ internal sealed class TrayMenuItem : ToolStripMenuItem
         ShortcutHint = shortcutHint;
         Font = new Font("Segoe UI", 9.5f, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
         ForeColor = Color.FromArgb(235, 240, 245);
-        Padding = new Padding(28, 6, shortcutHint != null ? 110 : 18, 6);
         Height = 32;
         AutoSize = true;
+    }
+
+    public override Size GetPreferredSize(Size constrainingSize)
+    {
+        var baseSize = base.GetPreferredSize(constrainingSize);
+        int width = baseSize.Width + 56; // icon column + padding
+        if (!string.IsNullOrWhiteSpace(ShortcutHint))
+        {
+            using var f = new Font("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
+            var hintW = TextRenderer.MeasureText(ShortcutHint, f).Width;
+            width = baseSize.Width + 72 + hintW;
+        }
+        return new Size(Math.Max(width, 240), Math.Max(32, baseSize.Height + 10));
     }
 }
 
@@ -92,40 +104,49 @@ internal sealed class CrispTrayMenuRenderer : ToolStripProfessionalRenderer
         e.Graphics.DrawLine(pen, 12, y, e.Item.Width - 12, y);
     }
 
-    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-    {
-        // handled in OnRenderMenuItemBackground/OnRenderItemText override
-        e.TextColor = e.Item.Enabled ? Color.FromArgb(235, 240, 245) : Color.FromArgb(120, 130, 145);
-        // Shift text to make room for icon
-        var rect = e.TextRectangle;
-        rect.Offset(14, 0);
-        e.TextRectangle = rect;
-        base.OnRenderItemText(e);
-
-        if (e.Item is TrayMenuItem tmi && !string.IsNullOrWhiteSpace(tmi.ShortcutHint))
-        {
-            using var f = new Font("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
-            using var b = new SolidBrush(Color.FromArgb(100, 116, 139));
-            var size = e.Graphics.MeasureString(tmi.ShortcutHint, f);
-            float x = e.Item.Width - size.Width - 14;
-            float y = (e.Item.Height - size.Height) / 2f;
-            e.Graphics.DrawString(tmi.ShortcutHint, f, b, x, y);
-        }
-    }
-
-    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
-    {
-        // Intentionally nothing: no gray stripe
-    }
-
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) { }
 
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        if (e.Item is TrayMenuItem tmi)
+        {
+            // Draw vector icon at left (always visible, independent of item.Image)
+            var iconRect = new Rectangle(12, (e.Item.Height - 15) / 2, 15, 15);
+            var iconColor = tmi.IconKind switch
+            {
+                TrayIconKind.Power => Color.FromArgb(248, 113, 113),
+                TrayIconKind.Search or TrayIconKind.Camera or TrayIconKind.Dock => Color.FromArgb(0, 229, 255),
+                _ => Color.FromArgb(203, 213, 225)
+            };
+            if (e.Item.Selected && tmi.IconKind != TrayIconKind.Power)
+                iconColor = Color.FromArgb(120, 235, 255);
+            DrawIcon(e.Graphics, iconRect, tmi.IconKind, iconColor);
+
+            // Draw shortcut hint on the right of the first/main entry
+            if (!string.IsNullOrWhiteSpace(tmi.ShortcutHint))
+            {
+                using var f = new Font("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
+                var hintSize = TextRenderer.MeasureText(e.Graphics, tmi.ShortcutHint, f, new Size(400, 100), TextFormatFlags.NoPadding);
+                int hx = e.Item.Width - hintSize.Width - 14;
+                int hy = (e.Item.Height - hintSize.Height) / 2;
+                TextRenderer.DrawText(e.Graphics, tmi.ShortcutHint, f, new Point(hx, hy), Color.FromArgb(100, 116, 139), TextFormatFlags.NoPadding);
+            }
+        }
+
+        // Draw label text with left offset for icon column
+        e.TextColor = e.Item.Enabled ? Color.FromArgb(235, 240, 245) : Color.FromArgb(120, 130, 145);
+        e.TextRectangle = new Rectangle(36, e.TextRectangle.Top, Math.Max(0, e.Item.Width - 50), e.TextRectangle.Height);
+        base.OnRenderItemText(e);
+    }
 
     public static void DrawIcon(Graphics g, Rectangle rect, TrayIconKind kind, Color color)
     {
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         using var pen = new Pen(color, 1.6f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round, LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
-        using var brush = new SolidBrush(color);
         float cx = rect.Left + rect.Width / 2f;
         float cy = rect.Top + rect.Height / 2f;
 
@@ -136,16 +157,13 @@ internal sealed class CrispTrayMenuRenderer : ToolStripProfessionalRenderer
                 g.DrawLine(pen, rect.Left + 9.5f, rect.Top + 9.5f, rect.Right - 2, rect.Bottom - 2);
                 break;
             case TrayIconKind.Refresh:
-                using (var arcPen = new Pen(color, 1.6f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
-                {
-                    g.DrawArc(arcPen, rect.Left + 2, rect.Top + 2, rect.Width - 4, rect.Height - 4, -50, 260);
-                    // arrow head
-                    var pts = new PointF[] { new(rect.Left + 8.5f, rect.Top + 1.5f), new(rect.Left + 12.5f, rect.Top + 3.5f), new(rect.Left + 8.5f, rect.Top + 5.5f) };
-                    g.DrawLines(arcPen, pts);
-                }
+            {
+                using var arcPen = new Pen(color, 1.6f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
+                g.DrawArc(arcPen, rect.Left + 2, rect.Top + 2, rect.Width - 4, rect.Height - 4, -50, 260);
+                g.DrawLines(arcPen, new PointF[] { new(rect.Left + 8.5f, rect.Top + 1.5f), new(rect.Left + 12.5f, rect.Top + 3.5f), new(rect.Left + 8.5f, rect.Top + 5.5f) });
                 break;
+            }
             case TrayIconKind.Settings:
-                // gear simplified
                 g.DrawEllipse(pen, rect.Left + 4, rect.Top + 4, rect.Width - 8, rect.Height - 8);
                 g.DrawEllipse(pen, rect.Left + 6.5f, rect.Top + 6.5f, rect.Width - 13, rect.Height - 13);
                 for (int i = 0; i < 6; i++)
@@ -163,7 +181,6 @@ internal sealed class CrispTrayMenuRenderer : ToolStripProfessionalRenderer
                 g.DrawLine(pen, cx, rect.Top + 1.5f, cx, rect.Top + 7.5f);
                 break;
             case TrayIconKind.Camera:
-                // crop corners / camera-ish capture icon
                 g.DrawLine(pen, rect.Left + 2, rect.Top + 5, rect.Left + 2, rect.Top + 2);
                 g.DrawLine(pen, rect.Left + 2, rect.Top + 2, rect.Left + 5, rect.Top + 2);
                 g.DrawLine(pen, rect.Right - 5, rect.Top + 2, rect.Right - 2, rect.Top + 2);
@@ -189,21 +206,6 @@ internal sealed class CrispTrayMenuRenderer : ToolStripProfessionalRenderer
                 g.DrawLine(pen, rect.Right - 6, rect.Bottom - 4, rect.Right - 4, rect.Bottom - 4);
                 break;
         }
-    }
-
-    public void RenderItemIcon(ToolStripItemRenderEventArgs e)
-    {
-        if (e.Item is not TrayMenuItem tmi || tmi.IconKind == TrayIconKind.None) return;
-        var rect = new Rectangle(14, (e.Item.Height - 15) / 2, 15, 15);
-        var color = e.Item.Selected ? Color.FromArgb(130, 220, 255) : Color.FromArgb(190, 200, 215);
-        if (tmi.IconKind == TrayIconKind.Power && e.Item.Selected) color = Color.FromArgb(255, 140, 140);
-        DrawIcon(e.Graphics, rect, tmi.IconKind, color);
-    }
-
-    protected override void OnRenderItemBackground(ToolStripItemRenderEventArgs e)
-    {
-        base.OnRenderItemBackground(e);
-        RenderItemIcon(e);
     }
 
     private static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle rect, int radius)
