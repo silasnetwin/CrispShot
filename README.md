@@ -21,6 +21,10 @@
   It stays in the system tray, opens instantly with a global hotkey, and gives you a clean capture-to-clipboard workflow without unnecessary overhead.
 </p>
 
+<p align="center">
+  <sub>Fork of <a href="https://github.com/silasnetwin/CrispShot">silasnetwin/CrispShot</a>.</sub>
+</p>
+
 ---
 
 ## Why CrispShot?
