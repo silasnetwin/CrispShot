@@ -237,7 +237,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void ShowSettings()
     {
         using var dlg = new HotkeySettingsForm(_settings);
-        if (dlg.ShowDialog() != DialogResult.OK) return;
+        var result = dlg.ShowDialog();
+
+        if (dlg.RequestedAction == SettingsRequest.CheckUpdates)
+        {
+            _ = CheckForUpdatesAsync(userInitiated: true);
+            return;
+        }
+        if (dlg.RequestedAction == SettingsRequest.Uninstall)
+        {
+            UninstallApp();
+            return;
+        }
+
+        if (result != DialogResult.OK) return;
 
         var next = dlg.UpdatedSettings;
         if (!_hotkeys.Register(next.Hotkey, out var error))

@@ -1722,29 +1722,30 @@ public sealed class OverlayForm : Form
         _ocrBusy = true;
         Invalidate();
         Bitmap? result = null;
-        Windows.Graphics.Imaging.SoftwareBitmap? softwareBitmap = null;
         try
         {
             result = RenderResult();
-            softwareBitmap = CreateSoftwareBitmap(result);
 
-            var engine = Windows.Media.Ocr.OcrEngine.TryCreateFromUserProfileLanguages();
-            if (engine == null)
-            {
-                engine = Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("en-US"));
-            }
-            if (engine == null)
-            {
-                engine = Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("de-DE"));
-            }
+            var engine = CreateOcrEngine();
             if (engine == null)
             {
                 _notify?.Invoke("OCR nicht verfügbar (keine Sprachdaten).");
                 return;
             }
 
-            var ocrResult = await engine.RecognizeAsync(softwareBitmap);
-            string text = (ocrResult?.Text ?? string.Empty).Trim();
+            string text = (await RecognizeTextAsync(engine, result)).Trim();
+
+            // Small text is often missed by the Windows OCR engine: retry once, upscaled.
+            if (string.IsNullOrWhiteSpace(text) && result.Width * 2 <= 4000 && result.Height * 2 <= 4000)
+            {
+                using var upscaled = new Bitmap(result.Width * 2, result.Height * 2);
+                using (var g = Graphics.FromImage(upscaled))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(result, 0, 0, upscaled.Width, upscaled.Height);
+                }
+                text = (await RecognizeTextAsync(engine, upscaled)).Trim();
+            }
 
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -1765,11 +1766,37 @@ public sealed class OverlayForm : Form
         }
         finally
         {
-            softwareBitmap?.Dispose();
             result?.Dispose();
             _ocrBusy = false;
             if (!IsDisposed) Invalidate();
         }
+    }
+
+    private static Windows.Media.Ocr.OcrEngine? CreateOcrEngine()
+    {
+        var engine = Windows.Media.Ocr.OcrEngine.TryCreateFromUserProfileLanguages();
+        if (engine != null) return engine;
+
+        foreach (var language in Windows.Media.Ocr.OcrEngine.AvailableRecognizerLanguages)
+        {
+            engine = Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(language);
+            if (engine != null) return engine;
+        }
+
+        foreach (string tag in new[] { "en-US", "de-DE" })
+        {
+            engine = Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language(tag));
+            if (engine != null) return engine;
+        }
+
+        return null;
+    }
+
+    private static async Task<string> RecognizeTextAsync(Windows.Media.Ocr.OcrEngine engine, Bitmap bitmap)
+    {
+        using var softwareBitmap = CreateSoftwareBitmap(bitmap);
+        var ocrResult = await engine.RecognizeAsync(softwareBitmap);
+        return ocrResult?.Text ?? string.Empty;
     }
 
     private static Windows.Graphics.Imaging.SoftwareBitmap CreateSoftwareBitmap(Bitmap bitmap)
@@ -1817,7 +1844,7 @@ public sealed class OverlayForm : Form
                 Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
                 bitmap.Width,
                 bitmap.Height,
-                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+                Windows.Graphics.Imaging.BitmapAlphaMode.Ignore);
             return softwareBitmap;
         }
         finally
