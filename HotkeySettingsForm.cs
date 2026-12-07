@@ -224,7 +224,11 @@ public sealed class HotkeySettingsForm : Form
         };
         _themeSegments.SelectedIndex = ThemeModeToIndex(current.ThemeMode);
         _themeSegments.SelectionChanged += () =>
-            ApplyTheme(SettingsPalette.For(ThemeResolver.Resolve(IndexToThemeMode(_themeSegments.SelectedIndex))));
+        {
+            var next = SettingsPalette.For(ThemeResolver.Resolve(IndexToThemeMode(_themeSegments.SelectedIndex)));
+            if (ReferenceEquals(next, _palette)) return;
+            ApplyTheme(next);
+        };
 
         // ---- Aktionen + Footer --------------------------------------------
         _status = new Label
@@ -431,6 +435,9 @@ public sealed class HotkeySettingsForm : Form
 
     private void ApplyTheme(SettingsPalette palette)
     {
+        if (ReferenceEquals(_palette, palette) && BackColor == palette.Bg)
+            return;
+
         _palette = palette;
         SuspendLayout();
         BackColor = palette.Bg;
@@ -485,10 +492,10 @@ public sealed class HotkeySettingsForm : Form
         if (_status.ForeColor != Color.Orange && _status.ForeColor != palette.Accent)
             _status.ForeColor = palette.Muted;
 
-        ResumeLayout();
+        ResumeLayout(performLayout: false);
         _header.Invalidate();
         _closeBtn.Invalidate();
-        Invalidate(true);
+        Invalidate();
     }
 
     private static IEnumerable<Control> AllControls(Control parent)
@@ -733,9 +740,15 @@ internal sealed class SectionHeader : Control
         Invalidate();
     }
 
+    protected override void OnPaintBackground(PaintEventArgs pevent)
+    {
+        // Fully painted in OnPaint.
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? _palette.Bg);
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         TextRenderer.DrawText(g, Text, Font, new Point(0, (Height - TextRenderer.MeasureText(Text, Font).Height) / 2),
             _palette.Muted, TextFormatFlags.NoPadding);
@@ -779,6 +792,7 @@ internal sealed class RoundedField : Panel
     public void ApplyPalette(SettingsPalette palette)
     {
         _palette = palette;
+        BackColor = palette.Bg;
         Box.BackColor = palette.InputBg;
         Box.ForeColor = palette.Text;
         Invalidate();
@@ -797,10 +811,16 @@ internal sealed class RoundedField : Panel
             Box.SetBounds(11, Math.Max(0, (Height - Box.PreferredHeight) / 2), Math.Max(10, Width - 22), Box.PreferredHeight);
     }
 
+    protected override void OnPaintBackground(PaintEventArgs pevent)
+    {
+        // Fully painted in OnPaint.
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Parent?.BackColor ?? _palette.Bg);
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = SettingsPainting.Rounded(rect, 8);
         using var fill = new SolidBrush(_palette.InputBg);
@@ -836,15 +856,23 @@ internal sealed class ThemedButton : Button
         _look = look;
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
+        FlatAppearance.MouseOverBackColor = Color.Transparent;
+        FlatAppearance.MouseDownBackColor = Color.Transparent;
+        FlatAppearance.CheckedBackColor = Color.Transparent;
+        UseVisualStyleBackColor = false;
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.Selectable, true);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
     }
 
+    protected override bool ShowFocusCues => false;
+    protected override bool ShowKeyboardCues => false;
+
     public void ApplyPalette(SettingsPalette palette)
     {
         _palette = palette;
+        BackColor = palette.Bg;
         Invalidate();
     }
 
@@ -855,11 +883,24 @@ internal sealed class ThemedButton : Button
     protected override void OnMouseDown(MouseEventArgs mevent) { _pressed = true; Invalidate(); base.OnMouseDown(mevent); }
     protected override void OnMouseUp(MouseEventArgs mevent) { _pressed = false; Invalidate(); base.OnMouseUp(mevent); }
 
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        using var path = SettingsPainting.Rounded(new Rectangle(0, 0, Width, Height), 6);
+        Region = new Region(path);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs pevent)
+    {
+        // Background is cleared in OnPaint to avoid corner artifacts/flicker.
+    }
+
     protected override void OnPaint(PaintEventArgs pevent)
     {
         var g = pevent.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        g.Clear(Parent?.BackColor ?? _palette.Bg);
 
         bool light = SettingsPainting.IsLight(_palette.Bg);
         var accent = light ? ColorTranslator.FromHtml("#007AFF") : ColorTranslator.FromHtml("#00E5FF");
@@ -924,15 +965,41 @@ internal sealed class ToggleSwitch : Control
 {
     private SettingsPalette _palette = SettingsPalette.Dark;
     private bool _hover;
+    private bool _isOn;
+    private float _t; // 0 = off, 1 = on
+    private readonly System.Windows.Forms.Timer _animTimer;
 
-    public bool IsOn;
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool IsOn
+    {
+        get => _isOn;
+        set
+        {
+            if (_isOn == value)
+            {
+                _t = value ? 1f : 0f;
+                return;
+            }
+            _isOn = value;
+            if (!IsHandleCreated)
+            {
+                _t = value ? 1f : 0f;
+                Invalidate();
+                return;
+            }
+            _animTimer.Start();
+        }
+    }
 
     public ToggleSwitch()
     {
-        Size = new Size(36, 20);
+        Size = new Size(40, 22);
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        _animTimer = new System.Windows.Forms.Timer { Interval = 15 };
+        _animTimer.Tick += (_, _) => Animate();
     }
 
     public void ApplyPalette(SettingsPalette palette)
@@ -941,27 +1008,72 @@ internal sealed class ToggleSwitch : Control
         Invalidate();
     }
 
-    protected override void OnClick(EventArgs e) { IsOn = !IsOn; Invalidate(); base.OnClick(e); }
+    private void Animate()
+    {
+        float target = _isOn ? 1f : 0f;
+        float step = 0.18f;
+        float next = _t + Math.Sign(target - _t) * step;
+        if ((target - next) * Math.Sign(target - _t) <= 0f || Math.Abs(target - next) < 0.02f)
+        {
+            _t = target;
+            _animTimer.Stop();
+        }
+        else
+        {
+            _t = next;
+        }
+        Invalidate();
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        IsOn = !_isOn;
+        base.OnClick(e);
+    }
+
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaintBackground(PaintEventArgs pevent)
+    {
+        // Fully painted in OnPaint.
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var track = new Rectangle(0, (Height - 20) / 2, 36, 20);
+        g.Clear(Parent?.BackColor ?? _palette.Bg);
+
+        var track = new Rectangle(1, (Height - 20) / 2, 38, 20);
         using var path = SettingsPainting.Rounded(track, 10);
 
-        Color trackColor = IsOn
-            ? _palette.Accent
-            : (_hover ? SettingsPainting.Mix(_palette.ToggleOff, _palette.Muted, 0.3f) : _palette.ToggleOff);
-        using (var brush = new SolidBrush(trackColor)) g.FillPath(brush, path);
+        // Smooth color blend based on animated position.
+        var offColor = _hover ? SettingsPainting.Mix(_palette.ToggleOff, _palette.Muted, 0.3f) : _palette.ToggleOff;
+        Color trackColor = SettingsPainting.Mix(offColor, _palette.Accent, Ease(_t));
+        using (var brush = new SolidBrush(trackColor))
+            g.FillPath(brush, path);
 
         int knob = 14;
-        int knobX = IsOn ? track.Right - knob - 3 : track.X + 3;
-        int knobY = track.Y + (track.Height - knob) / 2;
+        float left = track.X + 3;
+        float right = track.Right - knob - 3;
+        float knobX = left + (right - left) * Ease(_t);
+        float knobY = track.Y + (track.Height - knob) / 2f;
         using var knobBrush = new SolidBrush(Color.White);
         g.FillEllipse(knobBrush, knobX, knobY, knob, knob);
+    }
+
+    private static float Ease(float t)
+    {
+        // Ease-out cubic for a smooth feel.
+        t = Math.Clamp(t, 0f, 1f);
+        return 1f - (float)Math.Pow(1f - t, 3);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _animTimer.Dispose();
+        base.Dispose(disposing);
     }
 }
 
@@ -1015,11 +1127,17 @@ internal sealed class SegmentedControl : Control
         SelectionChanged?.Invoke();
     }
 
+    protected override void OnPaintBackground(PaintEventArgs pevent)
+    {
+        // Fully painted in OnPaint.
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        g.Clear(Parent?.BackColor ?? _palette.Bg);
 
         var track = new Rectangle(0, 0, Width - 1, Height - 1);
         using (var trackPath = SettingsPainting.Rounded(track, 8))

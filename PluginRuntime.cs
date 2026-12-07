@@ -35,19 +35,59 @@ internal static class CrispShotPluginRuntime
         try
         {
             Directory.CreateDirectory(SuiteDir);
-            _watcher = new FileSystemWatcher(SuiteDir, "active-plugins.json") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime, EnableRaisingEvents = true, IncludeSubdirectories = false };
-            _watcher.Changed += (_, _) => Debounce();
-            _watcher.Created += (_, _) => Debounce();
-            _watcher.Renamed += (_, _) => Debounce();
-            _watcher.Deleted += (_, _) => Debounce();
+            _watcher = new FileSystemWatcher(SuiteDir, "active-plugins.json")
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
+                IncludeSubdirectories = false,
+                EnableRaisingEvents = true
+            };
+            _watcher.Changed += OnPluginFileChanged;
+            _watcher.Created += OnPluginFileChanged;
+            _watcher.Renamed += OnPluginFileChanged;
+            _watcher.Deleted += OnPluginFileChanged;
+        }
+        catch
+        {
+            try { _watcher?.Dispose(); } catch { }
+            _watcher = null;
+        }
+    }
+
+    public static void Stop()
+    {
+        try
+        {
+            if (_watcher != null)
+            {
+                _watcher.EnableRaisingEvents = false;
+                _watcher.Changed -= OnPluginFileChanged;
+                _watcher.Created -= OnPluginFileChanged;
+                _watcher.Renamed -= OnPluginFileChanged;
+                _watcher.Deleted -= OnPluginFileChanged;
+                _watcher.Dispose();
+                _watcher = null;
+            }
         }
         catch { }
+
+        try { _debounce?.Dispose(); } catch { }
+        _debounce = null;
     }
+
+    private static void OnPluginFileChanged(object sender, FileSystemEventArgs e) => Debounce();
 
     private static void Debounce()
     {
-        _debounce?.Dispose();
-        _debounce = new System.Threading.Timer(_ => Reload(), null, 250, Timeout.Infinite);
+        try { _debounce?.Dispose(); } catch { }
+        _debounce = new System.Threading.Timer(_ =>
+        {
+            try { Reload(); }
+            finally
+            {
+                try { _debounce?.Dispose(); } catch { }
+                _debounce = null;
+            }
+        }, null, 250, Timeout.Infinite);
     }
 
     public static void Reload()

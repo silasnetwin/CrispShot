@@ -12,6 +12,25 @@ internal static class Program
     [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern void FlushMenuThemes();
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
+
+    internal static void TrimMemorySoon()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300).ConfigureAwait(false);
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                try { SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1)); } catch { }
+            }
+            catch { }
+        });
+    }
+
     internal static void ApplyNativeMenuTheme(ThemeMode mode)
     {
         try
@@ -60,6 +79,7 @@ internal static class Program
         }
         finally
         {
+            try { CrispShotPluginRuntime.Stop(); } catch { }
             try { _singleInstanceMutex.ReleaseMutex(); } catch { }
             _singleInstanceMutex.Dispose();
             _singleInstanceMutex = null;
@@ -238,7 +258,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             _overlay = new OverlayForm(screenshot, bounds, _settings, ShowNotification, _appIcon);
             screenshot = null; // ownership transferred to overlay
-            _overlay.FormClosed += (_, _) => _overlay = null;
+            _overlay.FormClosed += (_, _) =>
+            {
+                _overlay = null;
+                Program.TrimMemorySoon();
+            };
             _overlay.Show();
             _overlay.ForceToForeground();
         }
@@ -253,61 +277,67 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void ShowSettings()
     {
-        using var dlg = new HotkeySettingsForm(_settings);
-        var result = dlg.ShowDialog();
-
-        if (dlg.RequestedAction == SettingsRequest.CheckUpdates)
+        try
         {
-            _ = CheckForUpdatesAsync(userInitiated: true);
-            return;
-        }
-        if (dlg.RequestedAction == SettingsRequest.Uninstall)
-        {
-            UninstallApp();
-            return;
-        }
+            using var dlg = new HotkeySettingsForm(_settings);
+            var result = dlg.ShowDialog();
 
-        if (result != DialogResult.OK) return;
-
-        var next = dlg.UpdatedSettings;
-        if (!_hotkeys.Register(next.Hotkey, out var error))
-        {
-            MessageBox.Show(error, "Hotkey konnte nicht registriert werden", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            if (!_hotkeys.IsRegistered)
+            if (dlg.RequestedAction == SettingsRequest.CheckUpdates)
             {
-                if (!_hotkeys.Register(_settings.Hotkey, out _))
-                {
-                    _tray.ShowBalloonTip(4000, "CrispShot", "Kein Hotkey aktiv. Bitte über das Tray-Menü einen neuen Hotkey festlegen.", ToolTipIcon.Warning);
-                }
+                _ = CheckForUpdatesAsync(userInitiated: true);
+                return;
             }
-            return;
-        }
+            if (dlg.RequestedAction == SettingsRequest.Uninstall)
+            {
+                UninstallApp();
+                return;
+            }
 
-        try
-        {
-            AutoStartManager.Apply(next.AutoStart);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show("Autostart konnte nicht aktualisiert werden:\n" + ex.Message,
-                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
+            if (result != DialogResult.OK) return;
 
-        _settings = next;
-        Program.ApplyTheme(_settings.ThemeMode);
-        try
-        {
-            SettingsStore.Save(_settings);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show("Einstellungen wurden angewendet, konnten aber nicht gespeichert werden:\n" + ex.Message,
-                "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
+            var next = dlg.UpdatedSettings;
+            if (!_hotkeys.Register(next.Hotkey, out var error))
+            {
+                MessageBox.Show(error, "Hotkey konnte nicht registriert werden", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (!_hotkeys.IsRegistered)
+                {
+                    if (!_hotkeys.Register(_settings.Hotkey, out _))
+                    {
+                        _tray.ShowBalloonTip(4000, "CrispShot", "Kein Hotkey aktiv. Bitte über das Tray-Menü einen neuen Hotkey festlegen.", ToolTipIcon.Warning);
+                    }
+                }
+                return;
+            }
 
-        _tray.ShowBalloonTip(2000, "CrispShot", $"Einstellungen gespeichert. Hotkey: {_settings.Hotkey.DisplayString()}", ToolTipIcon.Info);
+            try
+            {
+                AutoStartManager.Apply(next.AutoStart);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Autostart konnte nicht aktualisiert werden:\n" + ex.Message,
+                    "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
+            _settings = next;
+            Program.ApplyTheme(_settings.ThemeMode);
+            try
+            {
+                SettingsStore.Save(_settings);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Einstellungen wurden angewendet, konnten aber nicht gespeichert werden:\n" + ex.Message,
+                    "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
+            _tray.ShowBalloonTip(2000, "CrispShot", $"Einstellungen gespeichert. Hotkey: {_settings.Hotkey.DisplayString()}", ToolTipIcon.Info);
+        }
+        finally
+        {
+            Program.TrimMemorySoon();
+        }
     }
-
     private void ShowNotification(string message)
     {
         if (_ui != null && SynchronizationContext.Current != _ui)
@@ -496,12 +526,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void ExitApp()
     {
-        _hotkeys.Dispose();
-        _tray.Visible = false;
-        _tray.Dispose();
-        _appIcon.Dispose();
+        try { CrispShotPluginRuntime.Stop(); } catch { }
+        try { _hotkeys.Dispose(); } catch { }
+        try { _tray.Visible = false; _tray.Dispose(); } catch { }
+        try { _appIcon.Dispose(); } catch { }
         try { _menuOwner.Dispose(); } catch { }
-        if (_overlay != null && !_overlay.IsDisposed) _overlay.Close();
+        try { if (_overlay != null && !_overlay.IsDisposed) _overlay.Close(); } catch { }
+        _overlay = null;
         ExitThread();
     }
 }

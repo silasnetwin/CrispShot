@@ -2191,14 +2191,25 @@ public sealed class OverlayForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         base.OnFormClosed(e);
-        _uiAnimTimer?.Stop();
-        _uiAnimTimer?.Dispose();
+        try { _uiAnimTimer?.Stop(); _uiAnimTimer?.Dispose(); } catch { }
         _uiAnimTimer = null;
-        _caretTimer?.Stop();
-        _caretTimer?.Dispose();
+        try { _caretTimer?.Stop(); _caretTimer?.Dispose(); } catch { }
         _caretTimer = null;
-        _screenshot.Dispose();
-        _darkened.Dispose();
+        try
+        {
+            if (_textInput != null)
+            {
+                if (Controls.Contains(_textInput)) Controls.Remove(_textInput);
+                _textInput.Dispose();
+                _textInput = null;
+            }
+        }
+        catch { }
+        _annotations.Clear();
+        _currentAnnotation = null;
+        _freeformPoints.Clear();
+        try { _screenshot.Dispose(); } catch { }
+        try { _darkened.Dispose(); } catch { }
     }
 
     // Win32 interop
