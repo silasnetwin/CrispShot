@@ -72,6 +72,7 @@ public sealed class AppSettings
     public bool AutoStart { get; set; }
     public bool QuickCopyMode { get; set; } // false = show editor toolbar after selection
     public ThemeMode ThemeMode { get; set; } = ThemeMode.System;
+    public bool AutoUpdate { get; set; } = true;
 
     public static string DefaultSaveFolder()
     {
@@ -134,6 +135,9 @@ public static class SettingsStore
                         s.Hotkey ??= HotkeySetting.Default();
                         if (!s.Hotkey.IsValid) s.Hotkey = HotkeySetting.Default();
                         if (string.IsNullOrWhiteSpace(s.SaveFolder)) s.SaveFolder = AppSettings.DefaultSaveFolder();
+                        // Default to true for existing settings files that predate this field.
+                        if (!doc.RootElement.TryGetProperty("AutoUpdate", out _))
+                            s.AutoUpdate = true;
                         return s;
                     }
                 }

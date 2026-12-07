@@ -64,6 +64,7 @@ CrispShot is designed for people who take screenshots often and want the process
 - **Per-monitor DPI awareness** (crisp on high-DPI setups)
 - **System tray** menu for quick access
 - **Light & dark mode** (`System` / `Light` / `Dark`) with an Apple-inspired light appearance
+- **Built-in auto-updater** (checks GitHub releases and can install the latest version)
 - Settings stored locally in `%AppData%\CrispShot\settings.json`
 
 ## Workflow
@@ -95,11 +96,13 @@ CrispShot is designed for people who take screenshots often and want the process
 
 ## Install
 
-### Option 1 — Download (recommended)
+### Option 1 - Download (recommended)
 
 1. Download the latest `CrispShot.exe` from the [Releases](../../releases) page.
 2. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`).
-3. Launch it — CrispShot will appear in the system tray.
+3. Launch it - CrispShot will appear in the system tray.
+
+CrispShot checks for updates automatically (can be disabled in settings). You can also use the tray menu -> *Nach Updates suchen...*.
 
 ### Option 2 — Build from source
 
@@ -146,6 +149,7 @@ You can configure:
 - **Editor toolbar** - show annotation tools after selection, or use quick-copy mode
 - **Autostart** - launch CrispShot with Windows
 - **Appearance** - `System`, `Light`, or `Dark` (System follows the Windows app theme automatically)
+- **Auto-update** - automatically check for new GitHub releases on startup (can be disabled)
 
 > CrispShot also attempts to migrate legacy settings from the old `WinShiftSClone` settings location on first launch (when available).
 
@@ -163,6 +167,7 @@ CrispShot/
 ├── HotkeySettingsForm.cs  # Settings dialog
 ├── Settings.cs            # JSON settings, autostart, migration
 ├── Theme.cs               # Light/dark theme palettes and system-theme resolver
+├── UpdateManager.cs       # GitHub release check + auto-update installer
 ├── app.ico                # Application icon
 └── assets/icon/           # Exported icon assets
 ```

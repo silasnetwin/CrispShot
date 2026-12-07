@@ -11,7 +11,8 @@
     <RootNamespace>CrispShot</RootNamespace>
     <AssemblyTitle>CrispShot</AssemblyTitle>
     <Product>CrispShot</Product>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
+    <RepositoryUrl>https://github.com/silasnetwin/CrispShot</RepositoryUrl>
   </PropertyGroup>
 
 </Project>

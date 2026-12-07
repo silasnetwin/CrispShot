@@ -91,6 +91,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly SynchronizationContext? _ui;
     private readonly Icon _appIcon;
     private readonly Form _menuOwner;
+    private volatile bool _updateCheckInProgress;
 
     public TrayApplicationContext()
     {
@@ -144,6 +145,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 $"Bereit. Hotkey: {_settings.Hotkey.DisplayString()} (per Tray änderbar).",
                 ToolTipIcon.Info);
         }
+
+        if (_settings.AutoUpdate)
+            _ = CheckForUpdatesAsync(userInitiated: false);
     }
 
     private void ShowNativeMenu()
@@ -151,8 +155,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         const uint CMD_CAPTURE = 1;
         const uint CMD_FOLDER = 2;
         const uint CMD_SETTINGS = 3;
-        const uint CMD_UNINSTALL = 4;
-        const uint CMD_EXIT = 5;
+        const uint CMD_UPDATE = 4;
+        const uint CMD_UNINSTALL = 5;
+        const uint CMD_EXIT = 6;
 
         string hotkey = $"\t{_settings.Hotkey.DisplayString()}";
         var selected = NativeTrayMenu.Show(_menuOwner.Handle,
@@ -160,6 +165,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             new NativeTrayMenu.MenuItem(CMD_FOLDER, "Screenshot-Ordner öffnen"),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
+            new NativeTrayMenu.MenuItem(CMD_UPDATE, "Nach Updates suchen..."),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_UNINSTALL, "Deinstallieren..."),
             new NativeTrayMenu.MenuItem(CMD_EXIT, "Beenden")
@@ -170,6 +176,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             case CMD_CAPTURE: StartCapture(); break;
             case CMD_FOLDER: OpenSaveFolder(); break;
             case CMD_SETTINGS: ShowSettings(); break;
+            case CMD_UPDATE: _ = CheckForUpdatesAsync(userInitiated: true); break;
             case CMD_UNINSTALL: UninstallApp(); break;
             case CMD_EXIT: ExitApp(); break;
         }
@@ -303,6 +310,103 @@ internal sealed class TrayApplicationContext : ApplicationContext
             MessageBox.Show("Ordner konnte nicht geöffnet werden:\n" + ex.Message,
                 "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private async Task CheckForUpdatesAsync(bool userInitiated)
+    {
+        if (_updateCheckInProgress)
+        {
+            if (userInitiated)
+                ShowMessage("CrispShot", "Es wird bereits nach Updates gesucht.", MessageBoxIcon.Information);
+            return;
+        }
+
+        _updateCheckInProgress = true;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            var update = await UpdateManager.CheckForUpdateAsync(cts.Token).ConfigureAwait(false);
+
+            if (update == null)
+            {
+                if (userInitiated)
+                    ShowMessage("CrispShot", $"Sie nutzen bereits die neueste Version (v{UpdateManager.CurrentTag()}).", MessageBoxIcon.Information);
+                return;
+            }
+
+            var prompt = $"Eine neue CrispShot-Version ist verfügbar: {update.Tag} (aktuell: v{UpdateManager.CurrentTag()}).\n\n" +
+                         "Jetzt herunterladen und installieren?\n\n" +
+                         "Ja = Update jetzt installieren\nNein = Release-Seite öffnen\nAbbrechen = Später";
+
+            DialogResult choice = ShowPrompt(prompt, "Update verfügbar", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+            if (choice == DialogResult.Cancel) return;
+
+            if (choice == DialogResult.No)
+            {
+                UpdateManager.OpenReleasesPage();
+                return;
+            }
+
+            ShowNotification($"Update {update.Tag} wird heruntergeladen...");
+            string downloaded = await UpdateManager.DownloadUpdateAsync(update, cts.Token).ConfigureAwait(false);
+
+            DialogResult apply = ShowPrompt(
+                $"Update {update.Tag} wurde heruntergeladen.\n\nCrispShot jetzt neu starten und das Update installieren?",
+                "Update bereit",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (apply != DialogResult.Yes)
+            {
+                ShowMessage("CrispShot", "Update wurde heruntergeladen, aber noch nicht installiert. Sie können es später erneut über das Tray-Menü installieren.", MessageBoxIcon.Information);
+                return;
+            }
+
+            UpdateManager.ApplyUpdateAndRestart(downloaded);
+            RunOnUi(() => ExitApp());
+        }
+        catch (Exception ex)
+        {
+            if (userInitiated)
+                ShowMessage("CrispShot - Update fehlgeschlagen", "Update konnte nicht geprüft/installiert werden:\n" + ex.Message, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _updateCheckInProgress = false;
+        }
+    }
+
+    private DialogResult ShowPrompt(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
+    {
+        if (_ui != null && SynchronizationContext.Current != _ui)
+        {
+            DialogResult result = DialogResult.Cancel;
+            using var done = new ManualResetEventSlim(false);
+            _ui.Post(_ =>
+            {
+                try { result = MessageBox.Show(text, caption, buttons, icon); }
+                finally { done.Set(); }
+            }, null);
+            done.Wait();
+            return result;
+        }
+
+        return MessageBox.Show(text, caption, buttons, icon);
+    }
+
+    private void ShowMessage(string caption, string text, MessageBoxIcon icon)
+    {
+        _ = ShowPrompt(text, caption, MessageBoxButtons.OK, icon);
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (_ui != null && SynchronizationContext.Current != _ui)
+        {
+            _ui.Post(_ => action(), null);
+            return;
+        }
+        action();
     }
 
     private void UninstallApp()

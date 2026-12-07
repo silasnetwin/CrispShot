@@ -9,6 +9,7 @@ public sealed class HotkeySettingsForm : Form
     private readonly CheckBox _autoStart;
     private readonly CheckBox _showEditor;
     private readonly ComboBox _themeMode;
+    private readonly CheckBox _autoUpdate;
     private HotkeySetting _pendingHotkey;
 
     public AppSettings UpdatedSettings { get; private set; }
@@ -22,7 +23,8 @@ public sealed class HotkeySettingsForm : Form
             SaveFolder = current.SaveFolder,
             AutoStart = current.AutoStart,
             QuickCopyMode = current.QuickCopyMode,
-            ThemeMode = current.ThemeMode
+            ThemeMode = current.ThemeMode,
+            AutoUpdate = current.AutoUpdate
         };
 
         Text = "Einstellungen - CrispShot";
@@ -30,7 +32,7 @@ public sealed class HotkeySettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(520, 420);
+        ClientSize = new Size(520, 452);
         KeyPreview = true;
 
         var hotkeyLabel = new Label
@@ -143,22 +145,29 @@ public sealed class HotkeySettingsForm : Form
 
         var themeHint = new Label
         {
-            Text = "„System“ übernimmt automatisch die Windows-Einstellung (wie bei Apple: Hell/Dunkel je nach System).",
+            Text = "\"System\" übernimmt automatisch die Windows-Einstellung (wie bei Apple: Hell/Dunkel je nach System).",
             AutoSize = false,
             Location = new Point(34, 304),
             Size = new Size(470, 34),
             ForeColor = Color.DimGray
         };
 
-        _save = new Button { Text = "Speichern", Location = new Point(330, 360), Size = new Size(86, 32) };
-        var cancel = new Button { Text = "Abbrechen", Location = new Point(422, 360), Size = new Size(82, 32), DialogResult = DialogResult.Cancel };
+        _autoUpdate = new CheckBox
+        {
+            Text = "Automatisch nach Updates suchen",
+            Location = new Point(16, 344),
+            Size = new Size(488, 24),
+            Checked = current.AutoUpdate
+        };
+
+        _save = new Button { Text = "Speichern", Location = new Point(330, 392), Size = new Size(86, 32) };
+        var cancel = new Button { Text = "Abbrechen", Location = new Point(422, 392), Size = new Size(82, 32), DialogResult = DialogResult.Cancel };
 
         _save.Click += (_, _) => SaveAndClose();
 
-        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, openFolder, _showEditor, quickHint, _autoStart, themeLabel, _themeMode, themeHint, _save, cancel]);
+        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, openFolder, _showEditor, quickHint, _autoStart, themeLabel, _themeMode, themeHint, _autoUpdate, _save, cancel]);
         AcceptButton = _save;
         CancelButton = cancel;
-
         ApplyTheme(ThemeResolver.Resolve(current.ThemeMode));
     }
 
@@ -274,7 +283,8 @@ public sealed class HotkeySettingsForm : Form
             SaveFolder = folder,
             AutoStart = _autoStart.Checked,
             QuickCopyMode = !_showEditor.Checked,
-            ThemeMode = selectedTheme
+            ThemeMode = selectedTheme,
+            AutoUpdate = _autoUpdate.Checked
         };
 
         DialogResult = DialogResult.OK;
