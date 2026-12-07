@@ -12,14 +12,28 @@ internal static class Program
     [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern void FlushMenuThemes();
 
-    internal static void EnableNativeDarkMenus()
+    internal static void ApplyNativeMenuTheme(ThemeMode mode)
     {
         try
         {
-            SetPreferredAppMode(2); // ForceDark
+            var effective = ThemeResolver.Resolve(mode);
+            // 2 = ForceDark, 3 = ForceLight (undocumented uxtheme app mode values)
+            SetPreferredAppMode(effective == EffectiveTheme.Dark ? 2 : 3);
             FlushMenuThemes();
         }
         catch { }
+    }
+
+    internal static void ApplyTheme(ThemeMode mode)
+    {
+        try
+        {
+            var effective = ThemeResolver.Resolve(mode);
+            Application.SetColorMode(effective == EffectiveTheme.Dark ? SystemColorMode.Dark : SystemColorMode.Classic);
+        }
+        catch { }
+
+        ApplyNativeMenuTheme(mode);
     }
 
     [STAThread]
@@ -39,7 +53,8 @@ internal static class Program
         {
             TryEnablePerMonitorDpiAwareness();
             ApplicationConfiguration.Initialize();
-            EnableNativeDarkMenus();
+            // Theme is applied after settings load in TrayApplicationContext, but set a sane default early.
+            ApplyTheme(ThemeMode.System);
             Application.Run(new TrayApplicationContext());
         }
         finally
@@ -84,6 +99,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _hotkeys = new HotkeyManager();
         _hotkeys.HotkeyPressed += (_, _) => StartCapture();
         _appIcon = LoadTrayIcon();
+
+        Program.ApplyTheme(_settings.ThemeMode);
 
         _menuOwner = new Form
         {
@@ -134,7 +151,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         const uint CMD_CAPTURE = 1;
         const uint CMD_FOLDER = 2;
         const uint CMD_SETTINGS = 3;
-        const uint CMD_EXIT = 4;
+        const uint CMD_UNINSTALL = 4;
+        const uint CMD_EXIT = 5;
 
         string hotkey = $"\t{_settings.Hotkey.DisplayString()}";
         var selected = NativeTrayMenu.Show(_menuOwner.Handle,
@@ -143,6 +161,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_UNINSTALL, "Deinstallieren..."),
             new NativeTrayMenu.MenuItem(CMD_EXIT, "Beenden")
         );
 
@@ -151,6 +170,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             case CMD_CAPTURE: StartCapture(); break;
             case CMD_FOLDER: OpenSaveFolder(); break;
             case CMD_SETTINGS: ShowSettings(); break;
+            case CMD_UNINSTALL: UninstallApp(); break;
             case CMD_EXIT: ExitApp(); break;
         }
     }
@@ -237,6 +257,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         _settings = next;
+        Program.ApplyTheme(_settings.ThemeMode);
         try
         {
             SettingsStore.Save(_settings);
@@ -282,6 +303,61 @@ internal sealed class TrayApplicationContext : ApplicationContext
             MessageBox.Show("Ordner konnte nicht geöffnet werden:\n" + ex.Message,
                 "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void UninstallApp()
+    {
+        var confirm = MessageBox.Show(
+            "Möchten Sie CrispShot von diesem PC entfernen?\n\n" +
+            "Dabei wird der Autostart-Eintrag (falls aktiv) entfernt. " +
+            "Die Programmdatei (CrispShot.exe) muss anschließend manuell gelöscht werden.",
+            "CrispShot deinstallieren",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2);
+
+        if (confirm != DialogResult.Yes)
+            return;
+
+        var removeData = MessageBox.Show(
+            "Sollen auch alle App-Daten von CrispShot automatisch gelöscht werden?\n\n" +
+            $"Dazu gehören die Einstellungen unter:\n{SettingsStore.DataDirectory}\n\n" +
+            "Hinweis: Ihre gespeicherten Screenshots im Screenshot-Ordner werden nicht gelöscht.",
+            "App-Daten ebenfalls löschen?",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2);
+
+        // Remove autostart always when uninstalling.
+        try { AutoStartManager.Apply(false); } catch { /* best effort */ }
+
+        string dataNote;
+        if (removeData == DialogResult.Yes)
+        {
+            try
+            {
+                SettingsStore.DeleteAllData();
+                dataNote = "App-Daten wurden gelöscht.";
+            }
+            catch (Exception ex)
+            {
+                dataNote = "App-Daten konnten nicht vollständig gelöscht werden:\n" + ex.Message;
+            }
+        }
+        else
+        {
+            dataNote = "App-Daten wurden behalten.";
+        }
+
+        MessageBox.Show(
+            "CrispShot wurde deaktiviert.\n\n" +
+            $"- Autostart-Eintrag entfernt.\n- {dataNote}\n\n" +
+            "Sie können die CrispShot.exe jetzt manuell löschen (z. B. im Downloads- oder Programmordner).",
+            "Deinstallation abgeschlossen",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
+
+        ExitApp();
     }
 
     private void ExitApp()

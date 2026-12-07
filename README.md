@@ -61,8 +61,9 @@ CrispShot is designed for people who take screenshots often and want the process
 
 ### Windows Integration
 - Native **WinForms** app
-- **Per-monitor DPI awareness** ( crisp on high-DPI setups)
+- **Per-monitor DPI awareness** (crisp on high-DPI setups)
 - **System tray** menu for quick access
+- **Light & dark mode** (`System` / `Light` / `Dark`) with an Apple-inspired light appearance
 - Settings stored locally in `%AppData%\CrispShot\settings.json`
 
 ## Workflow
@@ -80,6 +81,7 @@ CrispShot is designed for people who take screenshots often and want the process
 | Open capture overlay | Global hotkey (default: `Ctrl + Shift + S`) |
 | Capture from tray | Left-click or double-click the tray icon |
 | Open settings | Tray icon -> *Einstellungen...* |
+| Uninstall | Tray icon -> *Deinstallieren...* (optionally removes app data/autostart) |
 | Open screenshots folder | Tray icon -> *Screenshot-Ordner öffnen* |
 | Select area | Click and drag |
 | Adjust selection | Drag selection handles |
@@ -139,12 +141,17 @@ Settings are stored at:
 
 You can configure:
 
-- **Hotkey** — custom modifier + key combination
-- **Save folder** — default: `Pictures\Screenshots`
-- **Editor toolbar** — show annotation tools after selection, or use quick-copy mode
-- **Autostart** — launch CrispShot with Windows
+- **Hotkey** - custom modifier + key combination
+- **Save folder** - default: `Pictures\Screenshots`
+- **Editor toolbar** - show annotation tools after selection, or use quick-copy mode
+- **Autostart** - launch CrispShot with Windows
+- **Appearance** - `System`, `Light`, or `Dark` (System follows the Windows app theme automatically)
 
 > CrispShot also attempts to migrate legacy settings from the old `WinShiftSClone` settings location on first launch (when available).
+
+## Uninstall
+
+Use the tray menu -> *Deinstallieren...*. CrispShot asks whether to remove app data (`%AppData%\CrispShot`, settings) and removes the autostart entry. Your screenshots folder is not deleted. Delete `CrispShot.exe` manually afterwards.
 
 ## Project Structure
 

@@ -8,6 +8,7 @@ public sealed class HotkeySettingsForm : Form
     private readonly TextBox _folderInput;
     private readonly CheckBox _autoStart;
     private readonly CheckBox _showEditor;
+    private readonly ComboBox _themeMode;
     private HotkeySetting _pendingHotkey;
 
     public AppSettings UpdatedSettings { get; private set; }
@@ -20,7 +21,8 @@ public sealed class HotkeySettingsForm : Form
             Hotkey = current.Hotkey.Clone(),
             SaveFolder = current.SaveFolder,
             AutoStart = current.AutoStart,
-            QuickCopyMode = current.QuickCopyMode
+            QuickCopyMode = current.QuickCopyMode,
+            ThemeMode = current.ThemeMode
         };
 
         Text = "Einstellungen - CrispShot";
@@ -28,7 +30,7 @@ public sealed class HotkeySettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(520, 360);
+        ClientSize = new Size(520, 420);
         KeyPreview = true;
 
         var hotkeyLabel = new Label
@@ -114,14 +116,106 @@ public sealed class HotkeySettingsForm : Form
             Checked = current.AutoStart
         };
 
-        _save = new Button { Text = "Speichern", Location = new Point(330, 300), Size = new Size(86, 32) };
-        var cancel = new Button { Text = "Abbrechen", Location = new Point(422, 300), Size = new Size(82, 32), DialogResult = DialogResult.Cancel };
+        var themeLabel = new Label
+        {
+            Text = "Erscheinungsbild:",
+            AutoSize = false,
+            Location = new Point(16, 276),
+            Size = new Size(140, 24),
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+
+        _themeMode = new ComboBox
+        {
+            Location = new Point(160, 274),
+            Size = new Size(180, 28),
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        _themeMode.Items.Add(new ThemeChoice("System", ThemeMode.System));
+        _themeMode.Items.Add(new ThemeChoice("Hell", ThemeMode.Light));
+        _themeMode.Items.Add(new ThemeChoice("Dunkel", ThemeMode.Dark));
+        _themeMode.SelectedIndex = current.ThemeMode switch
+        {
+            ThemeMode.Light => 1,
+            ThemeMode.Dark => 2,
+            _ => 0
+        };
+
+        var themeHint = new Label
+        {
+            Text = "„System“ übernimmt automatisch die Windows-Einstellung (wie bei Apple: Hell/Dunkel je nach System).",
+            AutoSize = false,
+            Location = new Point(34, 304),
+            Size = new Size(470, 34),
+            ForeColor = Color.DimGray
+        };
+
+        _save = new Button { Text = "Speichern", Location = new Point(330, 360), Size = new Size(86, 32) };
+        var cancel = new Button { Text = "Abbrechen", Location = new Point(422, 360), Size = new Size(82, 32), DialogResult = DialogResult.Cancel };
 
         _save.Click += (_, _) => SaveAndClose();
 
-        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, openFolder, _showEditor, quickHint, _autoStart, _save, cancel]);
+        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, openFolder, _showEditor, quickHint, _autoStart, themeLabel, _themeMode, themeHint, _save, cancel]);
         AcceptButton = _save;
         CancelButton = cancel;
+
+        ApplyTheme(ThemeResolver.Resolve(current.ThemeMode));
+    }
+
+    private void ApplyTheme(EffectiveTheme theme)
+    {
+        var p = UiPalette.For(theme);
+        BackColor = p.WindowBg;
+        ForeColor = p.WindowFg;
+
+        foreach (Control c in Controls)
+        {
+            switch (c)
+            {
+                case TextBox tb:
+                    tb.BackColor = p.InputBg;
+                    tb.ForeColor = p.InputFg;
+                    break;
+                case Button btn:
+                    btn.FlatStyle = theme == EffectiveTheme.Dark ? FlatStyle.Flat : FlatStyle.Standard;
+                    if (theme == EffectiveTheme.Dark)
+                    {
+                        btn.BackColor = p.ButtonBg;
+                        btn.ForeColor = p.ButtonFg;
+                        btn.FlatAppearance.BorderColor = p.ButtonBorder;
+                    }
+                    break;
+                case ComboBox cb:
+                    cb.BackColor = p.InputBg;
+                    cb.ForeColor = p.InputFg;
+                    break;
+                case CheckBox:
+                    c.ForeColor = p.WindowFg;
+                    break;
+                case Label lbl:
+                    // Keep hint/status muted labels muted but readable in both themes.
+                    if (lbl.ForeColor == Color.DimGray || lbl.ForeColor == p.WindowMuted)
+                        lbl.ForeColor = p.WindowMuted;
+                    else
+                        lbl.ForeColor = p.WindowFg;
+                    break;
+            }
+        }
+
+        // Status label has semantic color (green/orange) set dynamically; only normalize when neutral.
+        if (_status.ForeColor != Color.DarkGreen && _status.ForeColor != Color.DarkOrange &&
+            _status.ForeColor != Color.SeaGreen && _status.ForeColor != Color.Orange)
+        {
+            _status.ForeColor = p.WindowMuted;
+        }
+    }
+
+    private sealed class ThemeChoice
+    {
+        public string Label { get; }
+        public ThemeMode Mode { get; }
+        public ThemeChoice(string label, ThemeMode mode) { Label = label; Mode = mode; }
+        public override string ToString() => Label;
     }
 
     private void BrowseFolder()
@@ -172,12 +266,15 @@ public sealed class HotkeySettingsForm : Form
         if (string.IsNullOrWhiteSpace(folder))
             folder = AppSettings.DefaultSaveFolder();
 
+        var selectedTheme = (_themeMode.SelectedItem as ThemeChoice)?.Mode ?? ThemeMode.System;
+
         UpdatedSettings = new AppSettings
         {
             Hotkey = _pendingHotkey.Clone(),
             SaveFolder = folder,
             AutoStart = _autoStart.Checked,
-            QuickCopyMode = !_showEditor.Checked
+            QuickCopyMode = !_showEditor.Checked,
+            ThemeMode = selectedTheme
         };
 
         DialogResult = DialogResult.OK;
@@ -241,3 +338,4 @@ internal static class HotkeySettingExtensions
         Key = s.Key
     };
 }
+

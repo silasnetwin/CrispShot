@@ -58,12 +58,20 @@ public sealed class HotkeySetting
             or Keys.Control or Keys.Shift or Keys.Alt;
 }
 
+public enum ThemeMode
+{
+    System,
+    Light,
+    Dark
+}
+
 public sealed class AppSettings
 {
     public HotkeySetting Hotkey { get; set; } = HotkeySetting.Default();
     public string SaveFolder { get; set; } = DefaultSaveFolder();
     public bool AutoStart { get; set; }
     public bool QuickCopyMode { get; set; } // false = show editor toolbar after selection
+    public ThemeMode ThemeMode { get; set; } = ThemeMode.System;
 
     public static string DefaultSaveFolder()
     {
@@ -154,6 +162,23 @@ public static class SettingsStore
         File.WriteAllText(FilePath, json);
     }
 
+    public static void DeleteAllData()
+    {
+        try
+        {
+            if (File.Exists(FilePath)) File.Delete(FilePath);
+        }
+        catch { }
+
+        try
+        {
+            if (Directory.Exists(Dir) && !Directory.EnumerateFileSystemEntries(Dir).Any())
+                Directory.Delete(Dir);
+        }
+        catch { }
+    }
+
+    public static string DataDirectory => Dir;
     public static string Location => FilePath;
 }
 

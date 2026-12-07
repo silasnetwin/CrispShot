@@ -23,6 +23,7 @@ public sealed class OverlayForm : Form
     private readonly AppSettings _settings;
     private readonly Action<string>? _notify;
     private readonly bool _quickCopyMode;
+    private readonly UiPalette _ui;
 
     // Fade/slide animation
     private System.Windows.Forms.Timer? _uiAnimTimer;
@@ -99,6 +100,7 @@ public sealed class OverlayForm : Form
         _settings = settings ?? new AppSettings();
         _notify = notify;
         _quickCopyMode = _settings.QuickCopyMode;
+        _ui = UiPalette.For(ThemeResolver.Resolve(_settings.ThemeMode));
         if (appIcon != null) Icon = appIcon;
 
         BackColor = Color.FromArgb(18, 18, 18);
@@ -473,11 +475,11 @@ public sealed class OverlayForm : Form
         if (y + bh > monitor.Bottom - 4) y = monitor.Bottom - bh - 4;
 
         var badge = new Rectangle(x, y, bw, bh);
-        using (var bgBrush = new SolidBrush(Color.FromArgb(210, 28, 28, 32)))
+        using (var bgBrush = new SolidBrush(_ui.BadgeBg))
             g.FillRoundedRectangleCompat(bgBrush, badge, 6);
-        using (var border = new Pen(Color.FromArgb(90, 90, 95)))
+        using (var border = new Pen(_ui.BadgeBorder))
             g.DrawRoundedRectangleCompat(border, badge, 6);
-        using (var fg = new SolidBrush(Color.FromArgb(245, 245, 245)))
+        using (var fg = new SolidBrush(_ui.BadgeText))
             g.DrawString(label, font, fg, x + padX, y + padY - 1);
     }
 
@@ -561,13 +563,13 @@ public sealed class OverlayForm : Form
 
         // Soft shadow
         var shadowRect = _toolbarRect; shadowRect.Offset(0, 2);
-        using (var shadow = new SolidBrush(Color.FromArgb(45, 0, 0, 0)))
+        using (var shadow = new SolidBrush(_ui.PanelShadow))
             g.FillRoundedRectangleCompat(shadow, shadowRect, 14);
 
         // Pill background
-        using (var bg = new SolidBrush(Color.FromArgb(245, 32, 32, 32)))
+        using (var bg = new SolidBrush(_ui.PanelBg))
             g.FillRoundedRectangleCompat(bg, _toolbarRect, 14);
-        using (var border = new Pen(Color.FromArgb(255, 56, 56, 56), 1f))
+        using (var border = new Pen(_ui.PanelBorder, 1f))
             g.DrawRoundedRectangleCompat(border, _toolbarRect, 14);
 
         int cx = x;
@@ -580,26 +582,28 @@ public sealed class OverlayForm : Form
 
             if (active)
             {
-                using var activeBg = new SolidBrush(Color.FromArgb(48, 88, 140, 235));
+                using var activeBg = new SolidBrush(_ui.ButtonActiveBg);
                 g.FillRoundedRectangleCompat(activeBg, r, 8);
                 // subtle accent underline
-                using var accent = new SolidBrush(Color.FromArgb(220, 90, 160, 255));
+                using var accent = new SolidBrush(_ui.Accent);
                 g.FillRoundedRectangleCompat(accent, new Rectangle(r.Left + 14, r.Bottom - 3, r.Width - 28, 3), 1);
             }
             else if (hover)
             {
-                using var hoverBg = new SolidBrush(Color.FromArgb(255, 45, 45, 45));
+                using var hoverBg = new SolidBrush(_ui.ButtonHover);
                 g.FillRoundedRectangleCompat(hoverBg, r, 8);
             }
 
             // Icon
             int ix = r.Left + padX;
             int iy = r.Top + (r.Height - iconSize) / 2;
-            DrawModeIcon(g, new Rectangle(ix, iy, iconSize, iconSize), _modeValues[i], active || hover ? Color.FromArgb(245, 245, 245) : Color.FromArgb(210, 210, 210));
+            Color iconColor = active ? (_ui.Kind == EffectiveTheme.Light ? _ui.Accent : _ui.Icon) : (hover ? _ui.Icon : _ui.IconMuted);
+            DrawModeIcon(g, new Rectangle(ix, iy, iconSize, iconSize), _modeValues[i], iconColor);
 
             // Label
             using var font = new Font("Segoe UI", 9f, active ? FontStyle.Bold : FontStyle.Regular);
-            using var fg = new SolidBrush(active ? Color.FromArgb(245, 245, 245) : Color.FromArgb(220, 220, 220));
+            Color labelColor = active ? (_ui.Kind == EffectiveTheme.Light ? _ui.Accent : _ui.Text) : _ui.TextMuted;
+            using var fg = new SolidBrush(labelColor);
             var textRect = new Rectangle(ix + iconSize + 8, r.Top, r.Width - (iconSize + 8 + padX), r.Height);
             var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.None };
             g.DrawString(_modeLabels[i], font, fg, textRect, sf);
@@ -609,17 +613,17 @@ public sealed class OverlayForm : Form
 
         // Separator
         int sepX = cx - gap + sepGap;
-        using (var sepPen = new Pen(Color.FromArgb(90, 70, 70, 70), 1f))
+        using (var sepPen = new Pen(_ui.Separator, 1f))
             g.DrawLine(sepPen, sepX, y + 7, sepX, y + btnH - 7);
 
         // Close button
         _closeButtonRect = new Rectangle(sepX + sepGap, y, closeW, btnH);
         if (_hoverClose)
         {
-            using var hoverBg = new SolidBrush(Color.FromArgb(255, 170, 55, 55));
+            using var hoverBg = new SolidBrush(_ui.CloseHoverBg);
             g.FillRoundedRectangleCompat(hoverBg, _closeButtonRect, 8);
         }
-        using (var xpen = new Pen(_hoverClose ? Color.White : Color.FromArgb(220, 220, 220), 1.6f))
+        using (var xpen = new Pen(_hoverClose ? _ui.CloseHoverFg : _ui.IconMuted, 1.6f))
         {
             int mx = _closeButtonRect.Left + _closeButtonRect.Width / 2;
             int my = _closeButtonRect.Top + _closeButtonRect.Height / 2;
@@ -658,11 +662,11 @@ public sealed class OverlayForm : Form
         if (x < 8) x = 8;
         if (x + w > ClientSize.Width - 8) x = ClientSize.Width - w - 8;
         var r = new Rectangle(x, y, w, h);
-        using (var bg = new SolidBrush(Color.FromArgb(240, 40, 40, 44)))
+        using (var bg = new SolidBrush(_ui.TooltipBg))
             g.FillRoundedRectangleCompat(bg, r, 6);
-        using (var border = new Pen(Color.FromArgb(100, 100, 105)))
+        using (var border = new Pen(_ui.TooltipBorder))
             g.DrawRoundedRectangleCompat(border, r, 6);
-        using (var fg = new SolidBrush(Color.White))
+        using (var fg = new SolidBrush(_ui.TooltipText))
             g.DrawString(text, font, fg, x + padX, y + padY - 1);
     }
 
@@ -718,11 +722,11 @@ public sealed class OverlayForm : Form
         if (y < monitor.Top + 8) y = monitor.Top + 8;
 
         var r = new Rectangle(x, y, w, h);
-        using (var bg = new SolidBrush(Color.FromArgb(170, 28, 28, 30)))
+        using (var bg = new SolidBrush(_ui.HintBg))
             g.FillRoundedRectangleCompat(bg, r, 10);
-        using (var border = new Pen(Color.FromArgb(70, 255, 255, 255), 1f))
+        using (var border = new Pen(_ui.HintBorder, 1f))
             g.DrawRoundedRectangleCompat(border, r, 10);
-        using (var fg = new SolidBrush(Color.FromArgb(235, 235, 235)))
+        using (var fg = new SolidBrush(_ui.HintText))
             g.DrawString(hint, font, fg, x + padX, y + padY - 1);
     }
     private void DrawEditorToolbar(Graphics g)
@@ -775,9 +779,9 @@ public sealed class OverlayForm : Form
         if (y + th > monitor.Bottom - margin) y = monitor.Bottom - th - margin;
 
         _editorToolbarRect = new Rectangle(x - 10, y - 6, totalW + 20, th);
-        using (var bg = new SolidBrush(Color.FromArgb(235, 32, 32, 36)))
+        using (var bg = new SolidBrush(_ui.EditorBg))
             g.FillRoundedRectangleCompat(bg, _editorToolbarRect, 12);
-        using (var border = new Pen(Color.FromArgb(95, 95, 100)))
+        using (var border = new Pen(_ui.EditorBorder))
             g.DrawRoundedRectangleCompat(border, _editorToolbarRect, 12);
 
         int cx = x;
@@ -803,9 +807,9 @@ public sealed class OverlayForm : Form
             bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
             using (var b = new SolidBrush(Palette[colorIndex]))
                 g.FillEllipse(b, r);
-            using (var p = new Pen(active ? Color.White : Color.FromArgb(90, 90, 90), active ? 2.5f : 1f))
+            using (var p = new Pen(active ? (_ui.Kind == EffectiveTheme.Light ? Color.FromArgb(40, 40, 40) : Color.White) : _ui.SwatchBorder, active ? 2.5f : 1f))
                 g.DrawEllipse(p, r);
-            if (hover) { using var hoverPen = new Pen(Color.FromArgb(180, 255, 255, 255), 1.5f); g.DrawEllipse(hoverPen, Rectangle.Inflate(r, 2, 2)); }
+            if (hover) { using var hoverPen = new Pen(_ui.SwatchHoverBorder, 1.5f); g.DrawEllipse(hoverPen, Rectangle.Inflate(r, 2, 2)); }
             string[] colorNames = ["Rot", "Gelb", "Grün", "Blau"];
             string tip = colorIndex >= 0 && colorIndex < colorNames.Length ? colorNames[colorIndex] : "Farbe";
             _editorHits.Add(new EditorHitRegion(r, () =>
@@ -826,10 +830,12 @@ public sealed class OverlayForm : Form
             var r = new Rectangle(cx, y + 4, 26, btn - 8);
             bool active = Math.Abs(_activeThickness - sizes[i]) < 0.5f;
             bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
-            Color tbg = active ? Color.FromArgb(210, 225, 245) : (hover ? Color.FromArgb(95, 95, 102) : Color.FromArgb(65, 65, 70));
+            Color tbg = active ? _ui.ButtonActiveBg : (hover ? _ui.ToolHover : _ui.ToolBg);
+            // In light mode, active thickness button should read as selected (blue tint) but keep dot visible.
+            if (active && _ui.Kind == EffectiveTheme.Light) tbg = Color.FromArgb(230, 232, 242, 255);
             using (var b = new SolidBrush(tbg))
                 g.FillRoundedRectangleCompat(b, r, 5);
-            using (var border = new Pen(active ? Color.FromArgb(80, 140, 225) : Color.FromArgb(90, 90, 95), 1f))
+            using (var border = new Pen(active ? _ui.Accent : _ui.PanelBorder, 1f))
                 g.DrawRoundedRectangleCompat(border, r, 5);
             int dot = Math.Max(3, sizes[i]);
             Color dotColor = ColorLuma(tbg) > 150 ? Color.FromArgb(30, 30, 30) : Color.FromArgb(245, 245, 245);
@@ -842,13 +848,13 @@ public sealed class OverlayForm : Form
         cx += sep - pad;
 
         // Undo / Save / OCR / Copy
-        cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig (Strg+Z)", Undo, Color.FromArgb(70, 70, 74));
+        cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig (Strg+Z)", Undo, _ui.ActionUndoBg);
         cx += pad;
-        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern (Strg+S)", SaveToFile, Color.FromArgb(70, 70, 74));
+        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern (Strg+S)", SaveToFile, _ui.ActionSaveBg);
         cx += pad;
-        cx = DrawActionButton(g, cx, y, btn, "OCR", "Text kopieren (OCR)", () => _ = RunOcrAsync(), _ocrBusy ? Color.FromArgb(90, 90, 40) : Color.FromArgb(70, 70, 74));
+        cx = DrawActionButton(g, cx, y, btn, "OCR", "Text kopieren (OCR)", () => _ = RunOcrAsync(), _ocrBusy ? _ui.ActionOcrBusyBg : _ui.ActionOcrBg);
         cx += pad;
-        DrawActionButton(g, cx, y, btn, "✓", "Kopieren (Enter / Strg+C)", ConfirmSelection, Color.FromArgb(55, 140, 90));
+        DrawActionButton(g, cx, y, btn, "✓", "Kopieren (Enter / Strg+C)", ConfirmSelection, _ui.ActionCopyBg);
 
         DrawHoverTooltip(g);
     }
@@ -871,27 +877,28 @@ public sealed class OverlayForm : Form
         if (x + w > monitor.Right - 4) x = monitor.Right - w - 4;
 
         var r = new Rectangle(x, y, w, h);
-        using (var bg = new SolidBrush(Color.FromArgb(240, 40, 40, 44)))
+        using (var bg = new SolidBrush(_ui.TooltipBg))
             g.FillRoundedRectangleCompat(bg, r, 6);
-        using (var border = new Pen(Color.FromArgb(100, 100, 105)))
+        using (var border = new Pen(_ui.TooltipBorder))
             g.DrawRoundedRectangleCompat(border, r, 6);
-        using (var fg = new SolidBrush(Color.White))
+        using (var fg = new SolidBrush(_ui.TooltipText))
             g.DrawString(text, font, fg, x + padX, y + padY - 1);
     }
     private int DrawToolButton(Graphics g, int x, int y, int size, string icon, string tooltip, EditorTool tool, bool active)
     {
         var r = new Rectangle(x, y, size, size);
         bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
-        Color bg = active ? Color.FromArgb(55, 115, 210) : (hover ? Color.FromArgb(72, 72, 78) : Color.FromArgb(58, 58, 62));
+        Color bg = active ? _ui.ToolActive : (hover ? _ui.ToolHover : _ui.ToolBg);
         using (var b = new SolidBrush(bg))
             g.FillRoundedRectangleCompat(b, r, 8);
-        using (var border = new Pen(active ? Color.FromArgb(120, 170, 255) : Color.FromArgb(85, 85, 90), 1f))
+        using (var border = new Pen(active ? _ui.ToolActiveBorder : _ui.PanelBorder, 1f))
             g.DrawRoundedRectangleCompat(border, r, 8);
         string fontName = (icon == "T") ? "Segoe UI" : "Segoe UI Symbol";
         float fontSize = icon == "T" ? 12f : 12f;
         FontStyle fs = icon == "T" ? FontStyle.Bold : FontStyle.Regular;
         using var font = new Font(fontName, fontSize, fs);
-        using var fg = new SolidBrush(Color.White);
+        Color fgColor = active ? Color.White : _ui.ToolText;
+        using var fg = new SolidBrush(fgColor);
         var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(icon, font, fg, r, sf);
         _editorHits.Add(new EditorHitRegion(r, () => { _activeTool = tool; Invalidate(); }, tooltip));
@@ -902,16 +909,17 @@ public sealed class OverlayForm : Form
     {
         var r = new Rectangle(x, y, size, size);
         bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
-        Color bg = hover ? ControlPaint.Light(bgColor, 0.15f) : bgColor;
+        Color bg = hover ? ControlPaint.Light(bgColor, _ui.Kind == EffectiveTheme.Light ? 0.35f : 0.15f) : bgColor;
         using (var b = new SolidBrush(bg))
             g.FillRoundedRectangleCompat(b, r, 8);
-        using (var border = new Pen(Color.FromArgb(100, 100, 105), 1f))
+        using (var border = new Pen(_ui.PanelBorder, 1f))
             g.DrawRoundedRectangleCompat(border, r, 8);
         string fontName = icon == "💾" ? "Segoe UI Emoji" : (icon == "OCR" ? "Segoe UI" : "Segoe UI Symbol");
         float fontSize = icon == "💾" ? 11f : (icon == "OCR" ? 8.5f : 12f);
         FontStyle style = icon == "OCR" ? FontStyle.Bold : FontStyle.Regular;
         using var font = new Font(fontName, fontSize, style);
-        using var fg = new SolidBrush(Color.White);
+        Color fgColor = ColorLuma(bg) > 160 ? Color.FromArgb(35, 35, 35) : Color.White;
+        using var fg = new SolidBrush(fgColor);
         var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(icon, font, fg, r, sf);
         _editorHits.Add(new EditorHitRegion(r, action, tooltip));
