@@ -840,19 +840,26 @@ internal sealed class RoundedField : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+
+        // Fill the full wrapper rect with the form/background color first so rounded corners
+        // never leave black artifacts (no Control.Region clipping).
+        Color bgColor = Parent?.BackColor ?? _palette.Bg;
+        g.SmoothingMode = SmoothingMode.Default;
+        using (var bg = new SolidBrush(bgColor))
+            g.FillRectangle(bg, ClientRectangle);
+
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? _palette.Bg);
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = SettingsPainting.Rounded(rect, 8);
-        using var fill = new SolidBrush(_palette.InputBg);
-        g.FillPath(fill, path);
+        using (var fill = new SolidBrush(_palette.InputBg))
+            g.FillPath(fill, path);
 
         bool light = SettingsPainting.IsLight(_palette.Bg);
         var borderColor = _focused
             ? (light ? ColorTranslator.FromHtml("#007AFF") : ColorTranslator.FromHtml("#00E5FF"))
             : _palette.Border;
-        using var pen = new Pen(borderColor, _focused ? 1.5f : 1f);
-        g.DrawPath(pen, path);
+        using (var pen = new Pen(borderColor, _focused ? 1.5f : 1f))
+            g.DrawPath(pen, path);
     }
 }
 
