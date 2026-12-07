@@ -13,7 +13,7 @@ internal static class Program
     private static extern void FlushMenuThemes();
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
+    private static extern bool SetProcessWorkingSetSizeEx(IntPtr proc, IntPtr min, IntPtr max, uint flags);
 
     internal static void TrimMemorySoon()
     {
@@ -21,11 +21,11 @@ internal static class Program
         {
             try
             {
-                await Task.Delay(300).ConfigureAwait(false);
+                await Task.Delay(150).ConfigureAwait(false);
                 GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
                 GC.WaitForPendingFinalizers();
                 GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-                try { SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1)); } catch { }
+                try { SetProcessWorkingSetSizeEx(System.Diagnostics.Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1), 0); } catch { }
             }
             catch { }
         });
@@ -111,7 +111,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private OverlayForm? _overlay;
     private readonly SynchronizationContext? _ui;
     private readonly Icon _appIcon;
-    private readonly Form _menuOwner;
+    private readonly MenuOwnerWindow _menuOwner;
     private volatile bool _updateCheckInProgress;
 
     public TrayApplicationContext()
@@ -124,20 +124,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         Program.ApplyTheme(_settings.ThemeMode);
 
-        _menuOwner = new Form
-        {
-            ShowInTaskbar = false,
-            FormBorderStyle = FormBorderStyle.None,
-            StartPosition = FormStartPosition.Manual,
-            Location = new Point(-32000, -32000),
-            Size = new Size(1, 1)
-        };
-        _ = _menuOwner.Handle;
+        _menuOwner = new MenuOwnerWindow();
 
         _tray = new NotifyIcon
         {
             Icon = _appIcon,
-            Text = "CrispShot - Screenshot",
+            Text = "CrispShot",
             Visible = true
         };
         _tray.MouseUp += (_, e) =>
@@ -530,14 +522,29 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try { _hotkeys.Dispose(); } catch { }
         try { _tray.Visible = false; _tray.Dispose(); } catch { }
         try { _appIcon.Dispose(); } catch { }
-        try { _menuOwner.Dispose(); } catch { }
+        try { _menuOwner.Destroy(); } catch { }
         try { if (_overlay != null && !_overlay.IsDisposed) _overlay.Close(); } catch { }
         _overlay = null;
         ExitThread();
     }
 }
 
-internal static class AppIconFactory
+
+internal sealed class MenuOwnerWindow : NativeWindow, IDisposable
+{
+    public MenuOwnerWindow()
+    {
+        CreateHandle(new CreateParams());
+    }
+
+    public void Destroy()
+    {
+        if (Handle != IntPtr.Zero)
+            DestroyHandle();
+    }
+
+    public void Dispose() => Destroy();
+}internal static class AppIconFactory
 {
     public static Icon Create()
     {
