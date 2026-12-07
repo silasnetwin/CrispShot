@@ -10,6 +10,7 @@ public sealed class HotkeySettingsForm : Form
     private readonly CheckBox _showEditor;
     private readonly ComboBox _themeMode;
     private readonly CheckBox _autoUpdate;
+    private readonly Button _cancel;
     private HotkeySetting _pendingHotkey;
 
     public AppSettings UpdatedSettings { get; private set; }
@@ -27,111 +28,93 @@ public sealed class HotkeySettingsForm : Form
             AutoUpdate = current.AutoUpdate
         };
 
-        Text = "Einstellungen - CrispShot";
+        Text = "CrispShot - Einstellungen";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(520, 452);
+        ShowInTaskbar = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(500, 560);
+        Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
         KeyPreview = true;
 
-        var hotkeyLabel = new Label
+        var title = new Label
         {
-            Text = "Tastenkombination (Klick ins Feld, dann Tasten drücken):",
-            AutoSize = false,
-            Location = new Point(16, 14),
-            Size = new Size(488, 20)
+            Text = "Einstellungen",
+            Font = new Font("Segoe UI Semibold", 16f, FontStyle.Bold),
+            AutoSize = true,
+            Location = new Point(20, 18)
         };
 
+        var subtitle = new Label
+        {
+            Text = "CrispShot läuft im Hintergrund. Hotkey drücken, Bereich wählen, fertig.",
+            Font = new Font("Segoe UI", 9f),
+            AutoSize = false,
+            Size = new Size(450, 20),
+            Location = new Point(22, 52)
+        };
+
+        // --- Capture / Hotkey ---
+        var hotkeyLabel = MakeLabel("Hotkey:", new Point(22, 92));
         _hotkeyInput = new TextBox
         {
-            Location = new Point(16, 38),
-            Size = new Size(488, 28),
+            Location = new Point(140, 88),
+            Size = new Size(230, 28),
             ReadOnly = true,
             Text = _pendingHotkey.DisplayString(),
-            Font = new Font("Segoe UI", 11f)
+            BorderStyle = BorderStyle.FixedSingle
         };
+
+        var hotkeyHint = MakeHint("Klick ins Feld und Tastenkombination drücken.", new Point(140, 118), new Size(330, 18));
 
         _status = new Label
         {
             Text = $"Aktuell: {_pendingHotkey.DisplayString()}",
             AutoSize = false,
-            Location = new Point(16, 70),
-            Size = new Size(488, 20),
-            ForeColor = Color.DimGray
+            Location = new Point(140, 136),
+            Size = new Size(330, 18),
+            Font = new Font("Segoe UI", 8.5f)
         };
 
-        var folderLabel = new Label
-        {
-            Text = "Standard-Speicherordner für Screenshots:",
-            AutoSize = false,
-            Location = new Point(16, 104),
-            Size = new Size(488, 20)
-        };
-
+        // --- Folder ---
+        var folderLabel = MakeLabel("Speicherordner:", new Point(22, 170));
         _folderInput = new TextBox
         {
-            Location = new Point(16, 128),
-            Size = new Size(320, 26),
+            Location = new Point(140, 166),
+            Size = new Size(230, 28),
             Text = current.ResolveSaveFolder(),
-            Font = new Font("Segoe UI", 9.5f)
+            Font = new Font("Segoe UI", 9f),
+            BorderStyle = BorderStyle.FixedSingle
         };
 
-        var browse = new Button
-        {
-            Text = "Durchsuchen...",
-            Location = new Point(344, 126),
-            Size = new Size(96, 28)
-        };
+        var browse = MakeButton("Durchsuchen", new Point(378, 164), new Size(96, 30));
         browse.Click += (_, _) => BrowseFolder();
 
-        var openFolder = new Button
-        {
-            Text = "Öffnen",
-            Location = new Point(446, 126),
-            Size = new Size(58, 28)
-        };
+        var openFolder = MakeButton("Öffnen", new Point(378, 198), new Size(96, 30));
         openFolder.Click += (_, _) => OpenFolderFromInput();
 
-        _showEditor = new CheckBox
-        {
-            Text = "Editor-Leiste nach Auswahl anzeigen (empfohlen)",
-            Location = new Point(16, 176),
-            Size = new Size(488, 24),
-            Checked = !current.QuickCopyMode
-        };
+        // --- Options ---
+        _showEditor = MakeCheckBox("Editor-Leiste nach Auswahl anzeigen", new Point(22, 246));
+        _showEditor.Checked = !current.QuickCopyMode;
 
-        var quickHint = new Label
-        {
-            Text = "Wenn deaktiviert, wird die Auswahl sofort in die Zwischenablage kopiert (Schnell-Modus).",
-            AutoSize = false,
-            Location = new Point(34, 198),
-            Size = new Size(470, 34),
-            ForeColor = Color.DimGray
-        };
+        var editorHint = MakeHint("Aus: Auswahl wird sofort in die Zwischenablage kopiert (Schnell-Modus).", new Point(42, 270), new Size(430, 18));
 
-        _autoStart = new CheckBox
-        {
-            Text = "Mit Windows starten (Autostart)",
-            Location = new Point(16, 236),
-            Size = new Size(488, 24),
-            Checked = current.AutoStart
-        };
+        _autoStart = MakeCheckBox("Mit Windows starten (Autostart)", new Point(22, 302));
+        _autoStart.Checked = current.AutoStart;
 
-        var themeLabel = new Label
-        {
-            Text = "Erscheinungsbild:",
-            AutoSize = false,
-            Location = new Point(16, 276),
-            Size = new Size(140, 24),
-            TextAlign = ContentAlignment.MiddleLeft
-        };
+        _autoUpdate = MakeCheckBox("Automatisch nach Updates suchen", new Point(22, 332));
+        _autoUpdate.Checked = current.AutoUpdate;
 
+        // --- Appearance ---
+        var themeLabel = MakeLabel("Darstellung:", new Point(22, 374));
         _themeMode = new ComboBox
         {
-            Location = new Point(160, 274),
+            Location = new Point(140, 370),
             Size = new Size(180, 28),
-            DropDownStyle = ComboBoxStyle.DropDownList
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat
         };
         _themeMode.Items.Add(new ThemeChoice("System", ThemeMode.System));
         _themeMode.Items.Add(new ThemeChoice("Hell", ThemeMode.Light));
@@ -142,80 +125,149 @@ public sealed class HotkeySettingsForm : Form
             ThemeMode.Dark => 2,
             _ => 0
         };
+        _themeMode.SelectedIndexChanged += (_, _) => ApplyTheme(SelectedThemeMode());
 
-        var themeHint = new Label
+        var themeHint = MakeHint("\"System\" folgt der Windows-Einstellung automatisch.", new Point(140, 402), new Size(330, 18));
+
+        // --- Buttons ---
+        _save = new Button
         {
-            Text = "\"System\" übernimmt automatisch die Windows-Einstellung (wie bei Apple: Hell/Dunkel je nach System).",
-            AutoSize = false,
-            Location = new Point(34, 304),
-            Size = new Size(470, 34),
-            ForeColor = Color.DimGray
+            Text = "Speichern",
+            Location = new Point(278, 500),
+            Size = new Size(100, 34),
+            FlatStyle = FlatStyle.Flat
         };
-
-        _autoUpdate = new CheckBox
-        {
-            Text = "Automatisch nach Updates suchen",
-            Location = new Point(16, 344),
-            Size = new Size(488, 24),
-            Checked = current.AutoUpdate
-        };
-
-        _save = new Button { Text = "Speichern", Location = new Point(330, 392), Size = new Size(86, 32) };
-        var cancel = new Button { Text = "Abbrechen", Location = new Point(422, 392), Size = new Size(82, 32), DialogResult = DialogResult.Cancel };
-
+        _save.FlatAppearance.BorderSize = 0;
         _save.Click += (_, _) => SaveAndClose();
 
-        Controls.AddRange([hotkeyLabel, _hotkeyInput, _status, folderLabel, _folderInput, browse, openFolder, _showEditor, quickHint, _autoStart, themeLabel, _themeMode, themeHint, _autoUpdate, _save, cancel]);
+        _cancel = new Button
+        {
+            Text = "Abbrechen",
+            Location = new Point(386, 500),
+            Size = new Size(92, 34),
+            FlatStyle = FlatStyle.Flat,
+            DialogResult = DialogResult.Cancel
+        };
+        _cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
+
+        Controls.AddRange([
+            title, subtitle,
+            hotkeyLabel, _hotkeyInput, hotkeyHint, _status,
+            folderLabel, _folderInput, browse, openFolder,
+            _showEditor, editorHint,
+            _autoStart, _autoUpdate,
+            themeLabel, _themeMode, themeHint,
+            _save, _cancel
+        ]);
+
         AcceptButton = _save;
-        CancelButton = cancel;
-        ApplyTheme(ThemeResolver.Resolve(current.ThemeMode));
+        CancelButton = _cancel;
+
+        ApplyTheme(current.ThemeMode);
     }
 
-    private void ApplyTheme(EffectiveTheme theme)
+    private static Label MakeLabel(string text, Point location) => new()
     {
-        var p = UiPalette.For(theme);
-        BackColor = p.WindowBg;
-        ForeColor = p.WindowFg;
+        Text = text,
+        AutoSize = true,
+        Location = location
+    };
+
+    private static Label MakeHint(string text, Point location, Size size) => new()
+    {
+        Text = text,
+        AutoSize = false,
+        Location = location,
+        Size = size,
+        Font = new Font("Segoe UI", 8.5f)
+    };
+
+    private static CheckBox MakeCheckBox(string text, Point location) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        Location = location
+    };
+
+    private static Button MakeButton(string text, Point location, Size size)
+    {
+        var b = new Button
+        {
+            Text = text,
+            Location = location,
+            Size = size,
+            FlatStyle = FlatStyle.Flat
+        };
+        b.FlatAppearance.BorderSize = 1;
+        return b;
+    }
+
+    private ThemeMode SelectedThemeMode() => (_themeMode.SelectedItem as ThemeChoice)?.Mode ?? ThemeMode.System;
+
+    private void ApplyTheme(ThemeMode mode)
+    {
+        bool light = ThemeResolver.Resolve(mode) == EffectiveTheme.Light;
+
+        var bg = light ? Color.FromArgb(245, 245, 247) : Color.FromArgb(28, 28, 28);
+        var fg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
+        var fg2 = light ? Color.FromArgb(110, 110, 115) : Color.FromArgb(150, 150, 150);
+        var fg3 = light ? Color.FromArgb(60, 60, 67) : Color.FromArgb(210, 210, 210);
+        var inputBg = light ? Color.White : Color.FromArgb(40, 40, 40);
+        var inputFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
+        var btnBg = light ? Color.White : Color.FromArgb(45, 45, 45);
+        var btnFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(230, 230, 230);
+        var btnBorder = light ? Color.FromArgb(210, 210, 215) : Color.FromArgb(70, 70, 70);
+        var accent = light ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 120, 212);
+
+        BackColor = bg;
+        ForeColor = fg;
 
         foreach (Control c in Controls)
         {
             switch (c)
             {
-                case TextBox tb:
-                    tb.BackColor = p.InputBg;
-                    tb.ForeColor = p.InputFg;
+                case Button b when b == _save:
+                    b.BackColor = accent;
+                    b.ForeColor = Color.White;
+                    b.FlatAppearance.BorderColor = accent;
+                    b.FlatAppearance.BorderSize = 0;
                     break;
-                case Button btn:
-                    btn.FlatStyle = theme == EffectiveTheme.Dark ? FlatStyle.Flat : FlatStyle.Standard;
-                    if (theme == EffectiveTheme.Dark)
-                    {
-                        btn.BackColor = p.ButtonBg;
-                        btn.ForeColor = p.ButtonFg;
-                        btn.FlatAppearance.BorderColor = p.ButtonBorder;
-                    }
+                case Button b:
+                    b.BackColor = btnBg;
+                    b.ForeColor = btnFg;
+                    b.FlatAppearance.BorderColor = btnBorder;
+                    b.FlatAppearance.BorderSize = 1;
+                    break;
+                case TextBox tb:
+                    tb.BackColor = inputBg;
+                    tb.ForeColor = inputFg;
                     break;
                 case ComboBox cb:
-                    cb.BackColor = p.InputBg;
-                    cb.ForeColor = p.InputFg;
+                    cb.BackColor = inputBg;
+                    cb.ForeColor = inputFg;
                     break;
-                case CheckBox:
-                    c.ForeColor = p.WindowFg;
+                case CheckBox cb:
+                    cb.ForeColor = fg;
+                    cb.BackColor = Color.Transparent;
                     break;
                 case Label lbl:
-                    // Keep hint/status muted labels muted but readable in both themes.
-                    if (lbl.ForeColor == Color.DimGray || lbl.ForeColor == p.WindowMuted)
-                        lbl.ForeColor = p.WindowMuted;
+                    if (lbl.Font.Size >= 15f)
+                        lbl.ForeColor = fg;
+                    else if (lbl.Font.Size <= 8.5f)
+                        lbl.ForeColor = (lbl == _status && (_status.ForeColor == Color.DarkGreen || _status.ForeColor == Color.DarkOrange || _status.ForeColor == Color.SeaGreen || _status.ForeColor == Color.Orange)) ? _status.ForeColor : fg2;
+                    else if (lbl.Text is "Hotkey:" or "Speicherordner:" or "Darstellung:")
+                        lbl.ForeColor = fg3;
                     else
-                        lbl.ForeColor = p.WindowFg;
+                        lbl.ForeColor = fg2;
                     break;
             }
         }
 
-        // Status label has semantic color (green/orange) set dynamically; only normalize when neutral.
+        // Keep semantic status color if set.
         if (_status.ForeColor != Color.DarkGreen && _status.ForeColor != Color.DarkOrange &&
             _status.ForeColor != Color.SeaGreen && _status.ForeColor != Color.Orange)
         {
-            _status.ForeColor = p.WindowMuted;
+            _status.ForeColor = fg2;
         }
     }
 
@@ -330,7 +382,8 @@ public sealed class HotkeySettingsForm : Form
         _pendingHotkey = next;
         _hotkeyInput.Text = next.DisplayString();
         _status.Text = next.IsValid ? "Bereit zum Speichern." : "Bitte mindestens einen Modifier wählen (Ctrl/Alt/Shift/Win).";
-        _status.ForeColor = next.IsValid ? Color.DarkGreen : Color.DarkOrange;
+        _status.ForeColor = next.IsValid ? (ThemeResolver.Resolve(SelectedThemeMode()) == EffectiveTheme.Light ? Color.ForestGreen : Color.LightGreen)
+                                        : Color.Orange;
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -348,4 +401,3 @@ internal static class HotkeySettingExtensions
         Key = s.Key
     };
 }
-
