@@ -1,3 +1,4 @@
+using System.Runtime;
 using System.Runtime.InteropServices;
 
 namespace CrispShot;
@@ -9,17 +10,28 @@ internal static class Program
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetProcessWorkingSetSizeEx(IntPtr proc, IntPtr min, IntPtr max, uint flags);
 
-    internal static void TrimMemorySoon()
+    internal static void TrimMemoryNow()
+    {
+        try
+        {
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            try { SetProcessWorkingSetSizeEx(System.Diagnostics.Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1), 0); } catch { }
+        }
+        catch { }
+    }
+
+    internal static void TrimMemorySoon(int delayMs = 200)
     {
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(150).ConfigureAwait(false);
-                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-                try { SetProcessWorkingSetSizeEx(System.Diagnostics.Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1), 0); } catch { }
+                await Task.Delay(delayMs).ConfigureAwait(false);
+                TrimMemoryNow();
             }
             catch { }
         });
@@ -148,6 +160,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 ToolTipIcon.Info);
         }
 
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(600).ConfigureAwait(false); Program.TrimMemoryNow(); } catch { }
+        });
+
         if (_settings.AutoUpdate)
             _ = CheckForUpdatesAsync(userInitiated: false);
     }
@@ -196,8 +213,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
             case CMD_SETTINGS: ShowSettings(); break;
             case CMD_UPDATE: _ = CheckForUpdatesAsync(userInitiated: true); break;
             case CMD_UNINSTALL: UninstallApp(); break;
-            case CMD_EXIT: ExitThreadCore(); break;
+            case CMD_EXIT: ExitApp(); break;
         }
+
+        if (_overlay == null || _overlay.IsDisposed)
+            Program.TrimMemorySoon();
     }
 
     private static Icon LoadTrayIcon()

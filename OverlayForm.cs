@@ -1,4 +1,4 @@
-﻿using System.Drawing.Drawing2D;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -10,8 +10,8 @@ public enum ClipMode { Rectangular, Freeform, Window, Fullscreen }
 
 public sealed class OverlayForm : Form
 {
-    private readonly Bitmap _screenshot;
-    private readonly Bitmap _darkened;
+    private Bitmap _screenshot;
+    private Bitmap _darkened;
     private Point _start;
     private Point _current;
     private bool _dragging;
@@ -155,27 +155,43 @@ public sealed class OverlayForm : Form
     private static Bitmap CaptureScreen(Rectangle bounds)
     {
         var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
-        using var g = Graphics.FromImage(bmp);
-        g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
-        return bmp;
+        try
+        {
+            using var g = Graphics.FromImage(bmp);
+            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+            return bmp;
+        }
+        catch
+        {
+            bmp.Dispose();
+            throw;
+        }
     }
 
     private static Bitmap CreateDarkened(Bitmap src)
     {
         var bmp = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppArgb);
-        using var g = Graphics.FromImage(bmp);
-        using var ia = new ImageAttributes();
-        var cm = new ColorMatrix(new float[][]
+        try
         {
-            new float[] { 0.45f, 0, 0, 0, 0 },
-            new float[] { 0, 0.45f, 0, 0, 0 },
-            new float[] { 0, 0, 0.45f, 0, 0 },
-            new float[] { 0, 0, 0, 1f, 0 },
-            new float[] { 0, 0, 0, 0, 1f }
-        });
-        ia.SetColorMatrix(cm);
-        g.DrawImage(src, new Rectangle(0, 0, bmp.Width, bmp.Height), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, ia);
-        return bmp;
+            using var g = Graphics.FromImage(bmp);
+            using var ia = new ImageAttributes();
+            var cm = new ColorMatrix(new float[][]
+            {
+                new float[] { 0.45f, 0, 0, 0, 0 },
+                new float[] { 0, 0.45f, 0, 0, 0 },
+                new float[] { 0, 0, 0.45f, 0, 0 },
+                new float[] { 0, 0, 0, 1f, 0 },
+                new float[] { 0, 0, 0, 0, 1f }
+            });
+            ia.SetColorMatrix(cm);
+            g.DrawImage(src, new Rectangle(0, 0, bmp.Width, bmp.Height), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, ia);
+            return bmp;
+        }
+        catch
+        {
+            bmp.Dispose();
+            throw;
+        }
     }
 
     protected override void OnShown(EventArgs e)
@@ -1687,7 +1703,7 @@ public sealed class OverlayForm : Form
 
     private Bitmap RenderResult()
     {
-        Bitmap result;
+        Bitmap? result = null;
         var sel = GetSelectionBounds();
         if (sel.Width <= 0 || sel.Height <= 0) throw new InvalidOperationException("Keine Auswahl.");
 
@@ -1700,32 +1716,48 @@ public sealed class OverlayForm : Form
             bounds = Rectangle.Intersect(bounds, new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
             if (bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidOperationException("Keine Auswahl.");
             result = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(result))
+            try
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-                var state = g.Save();
-                g.TranslateTransform(-bounds.Left, -bounds.Top);
-                g.SetClip(path);
-                g.DrawImageUnscaled(_screenshot, 0, 0);
-                // Draw annotations in local coords, then translated by -bounds
-                foreach (var ann in _annotations)
-                    ann.Draw(g, _screenshot, Point.Empty, false);
-                g.Restore(state);
+                using (var g = Graphics.FromImage(result))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    var state = g.Save();
+                    g.TranslateTransform(-bounds.Left, -bounds.Top);
+                    g.SetClip(path);
+                    g.DrawImageUnscaled(_screenshot, 0, 0);
+                    // Draw annotations in local coords, then translated by -bounds
+                    foreach (var ann in _annotations)
+                        ann.Draw(g, _screenshot, Point.Empty, false);
+                    g.Restore(state);
+                }
+                return result;
             }
-            return result;
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
         }
         else
         {
             result = new Bitmap(sel.Width, sel.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(result))
+            try
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.DrawImage(_screenshot, new Rectangle(0, 0, sel.Width, sel.Height), sel, GraphicsUnit.Pixel);
-                foreach (var ann in _annotations)
-                    ann.Draw(g, _screenshot, new Point(sel.Left, sel.Top), false);
+                using (var g = Graphics.FromImage(result))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.DrawImage(_screenshot, new Rectangle(0, 0, sel.Width, sel.Height), sel, GraphicsUnit.Pixel);
+                    foreach (var ann in _annotations)
+                        ann.Draw(g, _screenshot, new Point(sel.Left, sel.Top), false);
+                }
+                return result;
             }
-            return result;
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
         }
     }
 
@@ -2234,8 +2266,8 @@ public sealed class OverlayForm : Form
         _annotations.Clear();
         _currentAnnotation = null;
         _freeformPoints.Clear();
-        try { _screenshot.Dispose(); } catch { }
-        try { _darkened.Dispose(); } catch { }
+        try { var bmp = _screenshot; _screenshot = null!; bmp?.Dispose(); } catch { }
+        try { var bmp = _darkened; _darkened = null!; bmp?.Dispose(); } catch { }
     }
 
     // Win32 interop

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Text.Json;
@@ -127,45 +127,53 @@ internal static class CrispShotPluginRuntime
         int outerW = source.Width + pad * 2 + shadow * 2;
         int outerH = source.Height + pad * 2 + shadow * 2;
         var bmp = new Bitmap(outerW, outerH, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
+        try
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.Clear(Color.Transparent);
-
-            var bgRect = new Rectangle(0, 0, outerW, outerH);
-            using (var lg = new LinearGradientBrush(bgRect, Color.FromArgb(255, 244, 244, 246), Color.FromArgb(255, 224, 226, 232), LinearGradientMode.ForwardDiagonal))
-                g.FillRectangle(lg, bgRect);
-
-            // subtle center glow
-            using (var glowPath = new GraphicsPath())
+            using (var g = Graphics.FromImage(bmp))
             {
-                glowPath.AddEllipse(outerW / 2 - outerW / 3, outerH / 2 - outerH / 3, outerW * 2 / 3, outerH * 2 / 3);
-                using var pgb = new PathGradientBrush(glowPath) { CenterColor = Color.FromArgb(90, 255, 255, 255), SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) } };
-                g.FillPath(pgb, glowPath);
-            }
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.Clear(Color.Transparent);
 
-            var cardRect = new Rectangle(shadow + pad, shadow + pad, source.Width, source.Height);
-            // soft shadow
-            for (int i = shadow; i > 0; i -= 2)
-            {
-                int alpha = (int)(22 * (1.0 - (double)i / shadow));
-                using var sb = new SolidBrush(Color.FromArgb(alpha, 20, 22, 30));
-                var sr = new Rectangle(cardRect.X - i / 2, cardRect.Y + i / 3, cardRect.Width + i, cardRect.Height + i);
-                FillRoundRect(g, sb, sr, radius + i / 3);
-            }
+                var bgRect = new Rectangle(0, 0, outerW, outerH);
+                using (var lg = new LinearGradientBrush(bgRect, Color.FromArgb(255, 244, 244, 246), Color.FromArgb(255, 224, 226, 232), LinearGradientMode.ForwardDiagonal))
+                    g.FillRectangle(lg, bgRect);
 
-            using (var path = RoundPath(cardRect, radius))
-            {
-                g.SetClip(path);
-                g.DrawImage(source, cardRect.X, cardRect.Y, source.Width, source.Height);
-                g.ResetClip();
-                using var border = new Pen(Color.FromArgb(80, 255, 255, 255), 1);
-                g.DrawPath(border, path);
+                // subtle center glow
+                using (var glowPath = new GraphicsPath())
+                {
+                    glowPath.AddEllipse(outerW / 2 - outerW / 3, outerH / 2 - outerH / 3, outerW * 2 / 3, outerH * 2 / 3);
+                    using var pgb = new PathGradientBrush(glowPath) { CenterColor = Color.FromArgb(90, 255, 255, 255), SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) } };
+                    g.FillPath(pgb, glowPath);
+                }
+
+                var cardRect = new Rectangle(shadow + pad, shadow + pad, source.Width, source.Height);
+                // soft shadow
+                for (int i = shadow; i > 0; i -= 2)
+                {
+                    int alpha = (int)(22 * (1.0 - (double)i / shadow));
+                    using var sb = new SolidBrush(Color.FromArgb(alpha, 20, 22, 30));
+                    var sr = new Rectangle(cardRect.X - i / 2, cardRect.Y + i / 3, cardRect.Width + i, cardRect.Height + i);
+                    FillRoundRect(g, sb, sr, radius + i / 3);
+                }
+
+                using (var path = RoundPath(cardRect, radius))
+                {
+                    g.SetClip(path);
+                    g.DrawImage(source, cardRect.X, cardRect.Y, source.Width, source.Height);
+                    g.ResetClip();
+                    using var border = new Pen(Color.FromArgb(80, 255, 255, 255), 1);
+                    g.DrawPath(border, path);
+                }
             }
+            return bmp;
         }
-        return bmp;
+        catch
+        {
+            bmp.Dispose();
+            throw;
+        }
     }
 
     private static void FillRoundRect(Graphics g, Brush b, Rectangle r, int radius)
@@ -184,49 +192,62 @@ internal static class CrispShotPluginRuntime
         int outerW = source.Width + pad * 2 + shadow * 2;
         int outerH = source.Height + pad * 2 + titleH + shadow * 2;
         var bmp = new Bitmap(outerW, outerH, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
+        try
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.Clear(Color.Transparent);
-
-            // gradient background
-            var bgRect = new Rectangle(0, 0, outerW, outerH);
-            using (var lg = new LinearGradientBrush(bgRect, Color.FromArgb(255, 30, 31, 41), Color.FromArgb(255, 15, 17, 24), 45f))
-                g.FillRectangle(lg, bgRect);
-
-            // shadow
-            var cardRect = new Rectangle(shadow + pad, shadow + pad, source.Width, source.Height + titleH);
-            for (int i = shadow; i > 0; i -= 2)
+            using (var g = Graphics.FromImage(bmp))
             {
-                int alpha = (int)(18 * (1.0 - (double)i / shadow));
-                using var sp = new Pen(Color.FromArgb(alpha, 0, 0, 0), 2);
-                var sr = new Rectangle(cardRect.X - i / 2, cardRect.Y - i / 2 + 3, cardRect.Width + i, cardRect.Height + i);
-                DrawRoundRect(g, sp, sr, radius + i / 3);
-            }
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.Clear(Color.Transparent);
 
-            // card background
-            using (var path = RoundPath(cardRect, radius))
-            {
-                g.SetClip(path);
-                // title bar
-                using (var tb = new SolidBrush(Color.FromArgb(255, 54, 56, 66))) g.FillRectangle(tb, cardRect.X, cardRect.Y, cardRect.Width, titleH);
-                // dots
-                int dotY = cardRect.Y + (titleH - 12) / 2;
-                int dotX = cardRect.X + 16;
-                using (var r = new SolidBrush(Color.FromArgb(255, 255, 95, 86))) g.FillEllipse(r, dotX, dotY, 12, 12);
-                using (var yb = new SolidBrush(Color.FromArgb(255, 255, 189, 46))) g.FillEllipse(yb, dotX + 20, dotY, 12, 12);
-                using (var gb = new SolidBrush(Color.FromArgb(255, 39, 201, 63))) g.FillEllipse(gb, dotX + 40, dotY, 12, 12);
-                // title
-                using (var f = new Font("Segoe UI", 9f)) { var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }; g.DrawString("CrispShot", f, new SolidBrush(Color.FromArgb(180, 240, 240, 245)), new RectangleF(cardRect.X, cardRect.Y, cardRect.Width, titleH), sf); }
-                // screenshot
-                g.DrawImage(source, cardRect.X, cardRect.Y + titleH, source.Width, source.Height);
-                g.ResetClip();
-                using var border = new Pen(Color.FromArgb(60, 255, 255, 255), 1);
-                g.DrawPath(border, path);
+                // gradient background
+                var bgRect = new Rectangle(0, 0, outerW, outerH);
+                using (var lg = new LinearGradientBrush(bgRect, Color.FromArgb(255, 30, 31, 41), Color.FromArgb(255, 15, 17, 24), 45f))
+                    g.FillRectangle(lg, bgRect);
+
+                // shadow
+                var cardRect = new Rectangle(shadow + pad, shadow + pad, source.Width, source.Height + titleH);
+                for (int i = shadow; i > 0; i -= 2)
+                {
+                    int alpha = (int)(18 * (1.0 - (double)i / shadow));
+                    using var sp = new Pen(Color.FromArgb(alpha, 0, 0, 0), 2);
+                    var sr = new Rectangle(cardRect.X - i / 2, cardRect.Y - i / 2 + 3, cardRect.Width + i, cardRect.Height + i);
+                    DrawRoundRect(g, sp, sr, radius + i / 3);
+                }
+
+                // card background
+                using (var path = RoundPath(cardRect, radius))
+                {
+                    g.SetClip(path);
+                    // title bar
+                    using (var tb = new SolidBrush(Color.FromArgb(255, 54, 56, 66))) g.FillRectangle(tb, cardRect.X, cardRect.Y, cardRect.Width, titleH);
+                    // dots
+                    int dotY = cardRect.Y + (titleH - 12) / 2;
+                    int dotX = cardRect.X + 16;
+                    using (var r = new SolidBrush(Color.FromArgb(255, 255, 95, 86))) g.FillEllipse(r, dotX, dotY, 12, 12);
+                    using (var yb = new SolidBrush(Color.FromArgb(255, 255, 189, 46))) g.FillEllipse(yb, dotX + 20, dotY, 12, 12);
+                    using (var gb = new SolidBrush(Color.FromArgb(255, 39, 201, 63))) g.FillEllipse(gb, dotX + 40, dotY, 12, 12);
+                    // title
+                    using (var f = new Font("Segoe UI", 9f))
+                    {
+                        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                        using var titleBrush = new SolidBrush(Color.FromArgb(180, 240, 240, 245));
+                        g.DrawString("CrispShot", f, titleBrush, new RectangleF(cardRect.X, cardRect.Y, cardRect.Width, titleH), sf);
+                    }
+                    // screenshot
+                    g.DrawImage(source, cardRect.X, cardRect.Y + titleH, source.Width, source.Height);
+                    g.ResetClip();
+                    using var border = new Pen(Color.FromArgb(60, 255, 255, 255), 1);
+                    g.DrawPath(border, path);
+                }
             }
+            return bmp;
         }
-        return bmp;
+        catch
+        {
+            bmp.Dispose();
+            throw;
+        }
     }
 
     public static void CopyMarkdownLink(string savedPath)
