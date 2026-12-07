@@ -162,6 +162,7 @@ CrispShot/
 ├── HotkeyManager.cs       # Global hotkey registration (Win32)
 ├── HotkeySettingsForm.cs  # Settings dialog
 ├── Settings.cs            # JSON settings, autostart, migration
+├── Theme.cs               # Light/dark theme palettes and system-theme resolver
 ├── app.ico                # Application icon
 └── assets/icon/           # Exported icon assets
 ```
