@@ -39,8 +39,8 @@ public sealed class HotkeySettingsForm : Form
     private readonly Label _status;
     private readonly ThemedButton _saveBtn;
     private readonly ThemedButton _cancelBtn;
-    private readonly ThemedButton _updateLink;
-    private readonly ThemedButton _uninstallLink;
+    private readonly LinkLabel _updateLink;
+    private readonly LinkLabel _uninstallLink;
 
     private readonly Panel _header;
     private readonly Panel _closeBtn;
@@ -75,7 +75,7 @@ public sealed class HotkeySettingsForm : Form
         ShowInTaskbar = false;
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(500, 552);
+        ClientSize = new Size(560, 556);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
         KeyPreview = true;
         DoubleBuffered = true;
@@ -126,21 +126,21 @@ public sealed class HotkeySettingsForm : Form
         LayoutClose();
 
         // ---- Aufnahme -----------------------------------------------------
-        var captureSection = new SectionHeader("AUFNAHME") { Location = new Point(24, 66), Width = 452 };
+        var captureSection = new SectionHeader("AUFNAHME") { Location = new Point(24, 66), Width = 512 };
 
         var hotkeyLabel = MakeLabel("Globaler Hotkey", 24, 96);
         _hotkeyField = new RoundedField(_pendingHotkey.DisplayString(), readOnly: true)
         {
             Location = new Point(140, 90),
-            Size = new Size(242, 32)
+            Size = new Size(280, 32)
         };
         _hotkeyField.SuppressCaret = true;
         _hotkeyField.Box.KeyDown += HotkeyBox_KeyDown;
 
         _hotkeyResetBtn = new ThemedButton("Standard")
         {
-            Location = new Point(390, 90),
-            Size = new Size(82, 32),
+            Location = new Point(428, 90),
+            Size = new Size(108, 32),
             Font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point)
         };
         _hotkeyResetBtn.Click += (_, _) =>
@@ -153,33 +153,33 @@ public sealed class HotkeySettingsForm : Form
         var hotkeyHint = MakeHint("Klicke das Feld an und drücke deine Kombination (z. B. Ctrl + Shift + S).", 24, 128);
 
         // ---- Speichern ----------------------------------------------------
-        var folderSection = new SectionHeader("SPEICHERN") { Location = new Point(24, 160), Width = 452 };
+        var folderSection = new SectionHeader("SPEICHERN") { Location = new Point(24, 160), Width = 512 };
 
         var folderLabel = MakeLabel("Speicherordner", 24, 190);
         _folderField = new RoundedField(current.ResolveSaveFolder())
         {
-            Location = new Point(140, 184),
-            Size = new Size(200, 32)
+            Location = new Point(130, 184),
+            Size = new Size(266, 32)
         };
 
         _browseBtn = new ThemedButton("Durchsuchen")
         {
-            Location = new Point(348, 184),
-            Size = new Size(72, 32),
+            Location = new Point(404, 184),
+            Size = new Size(80, 32),
             Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point)
         };
         _browseBtn.Click += (_, _) => BrowseFolder();
 
         _openFolderBtn = new ThemedButton("Öffnen")
         {
-            Location = new Point(428, 184),
+            Location = new Point(492, 184),
             Size = new Size(44, 32),
             Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point)
         };
         _openFolderBtn.Click += (_, _) => OpenFolderFromInput();
 
         // ---- Verhalten ----------------------------------------------------
-        var behaviorSection = new SectionHeader("VERHALTEN") { Location = new Point(24, 232), Width = 452 };
+        var behaviorSection = new SectionHeader("VERHALTEN") { Location = new Point(24, 232), Width = 512 };
 
         _editorToggle = new ToggleSwitch { Location = new Point(24, 260) };
         _editorToggle.IsOn = !current.QuickCopyMode;
@@ -195,64 +195,65 @@ public sealed class HotkeySettingsForm : Form
         var autoUpdateLabel = MakeLabel("Automatisch nach Updates suchen", 74, 350);
 
         // ---- Darstellung ---------------------------------------------------
-        var appearanceSection = new SectionHeader("DARSTELLUNG") { Location = new Point(24, 388), Width = 452 };
+        var appearanceSection = new SectionHeader("DARSTELLUNG") { Location = new Point(24, 388), Width = 512 };
 
         var themeLabel = MakeLabel("Design", 24, 418);
         _themeSegments = new SegmentedControl(["Dunkel", "Hell", "System"])
         {
             Location = new Point(140, 412),
-            Size = new Size(332, 30)
+            Size = new Size(396, 30)
         };
         _themeSegments.SelectedIndex = ThemeModeToIndex(current.ThemeMode);
         _themeSegments.SelectionChanged += () =>
             ApplyTheme(SettingsPalette.For(ThemeResolver.Resolve(IndexToThemeMode(_themeSegments.SelectedIndex))));
 
-        // ---- Footer --------------------------------------------------------
+        // ---- Aktionen + Footer --------------------------------------------
         _status = new Label
         {
             Text = "",
             AutoSize = true,
-            Location = new Point(24, 452),
+            Location = new Point(260, 474),
             BackColor = Color.Transparent
         };
 
-        string versionText = "CrispShot v" + NormalizedVersion();
-        var version = MakeLabel(versionText, 24, 510);
-        version.Tag = "muted";
-
         _saveBtn = new ThemedButton("Speichern", ThemedButtonLook.Accent)
         {
-            Location = new Point(274, 466),
-            Size = new Size(100, 34),
+            Location = new Point(24, 466),
+            Size = new Size(110, 34),
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold, GraphicsUnit.Point)
         };
         _saveBtn.Click += (_, _) => SaveSettings();
 
         _cancelBtn = new ThemedButton("Abbrechen")
         {
-            Location = new Point(386, 466),
-            Size = new Size(90, 34)
+            Location = new Point(142, 466),
+            Size = new Size(100, 34)
         };
         _cancelBtn.Click += (_, _) => CancelAndClose();
 
-        _updateLink = new ThemedButton("Nach Updates suchen", ThemedButtonLook.Ghost)
+        var footerSeparator = new Panel
         {
-            Location = new Point(130, 506),
-            Size = new Size(138, 24),
-            Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point)
+            Location = new Point(0, 512),
+            Size = new Size(ClientSize.Width, 1),
+            Tag = "separator",
+            BackColor = Color.Transparent
         };
+
+        string versionText = "CrispShot v" + NormalizedVersion();
+        var version = MakeLabel(versionText, 24, 524);
+        version.Tag = "muted";
+        version.Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point);
+
+        _updateLink = MakeFooterLink("Nach Updates suchen");
+        _uninstallLink = MakeFooterLink("Deinstallieren");
+        _updateLink.Location = new Point(388, 523);
+        _uninstallLink.Location = new Point(536 - TextRenderer.MeasureText("Deinstallieren", _uninstallLink.Font).Width, 523);
+        _updateLink.Location = new Point(_uninstallLink.Left - TextRenderer.MeasureText("Nach Updates suchen", _updateLink.Font).Width - 18, 523);
         _updateLink.Click += (_, _) =>
         {
             RequestedAction = SettingsRequest.CheckUpdates;
             DialogResult = DialogResult.Cancel;
             Close();
-        };
-
-        _uninstallLink = new ThemedButton("Deinstallieren", ThemedButtonLook.Ghost)
-        {
-            Location = new Point(276, 506),
-            Size = new Size(96, 24),
-            Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point)
         };
         _uninstallLink.Click += (_, _) =>
         {
@@ -272,7 +273,7 @@ public sealed class HotkeySettingsForm : Form
             _autostartToggle, autostartLabel,
             _autoUpdateToggle, autoUpdateLabel,
             appearanceSection, themeLabel, _themeSegments,
-            _status, version, _saveBtn, _cancelBtn, _updateLink, _uninstallLink
+            _status, _saveBtn, _cancelBtn, footerSeparator, version, _updateLink, _uninstallLink
         ]);
 
         ApplyTheme(_palette);
@@ -301,6 +302,17 @@ public sealed class HotkeySettingsForm : Form
         Location = new Point(x, y),
         BackColor = Color.Transparent,
         Tag = "muted"
+    };
+
+    private static LinkLabel MakeFooterLink(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        BackColor = Color.Transparent,
+        LinkBehavior = LinkBehavior.HoverUnderline,
+        Font = new Font("Segoe UI", 8.75f, FontStyle.Regular, GraphicsUnit.Point),
+        Margin = Padding.Empty,
+        TabStop = true
     };
 
     protected override CreateParams CreateParams
@@ -394,6 +406,15 @@ public sealed class HotkeySettingsForm : Form
                     break;
                 case ThemedButton button:
                     button.ApplyPalette(palette);
+                    break;
+                case LinkLabel link:
+                    link.LinkColor = palette.Accent;
+                    link.ActiveLinkColor = palette.Accent;
+                    link.VisitedLinkColor = palette.Accent;
+                    link.ForeColor = palette.Accent;
+                    break;
+                case Panel panel when (panel.Tag as string) == "separator":
+                    panel.BackColor = palette.Border;
                     break;
                 case Label label:
                     label.ForeColor = (label.Tag as string) switch
@@ -692,7 +713,8 @@ internal sealed class RoundedField : Panel
             Text = text,
             BorderStyle = BorderStyle.None,
             ReadOnly = readOnly,
-            Anchor = AnchorStyles.Left | AnchorStyles.Right
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            ScrollBars = ScrollBars.None
         };
         Box.GotFocus += (_, _) => { _focused = true; HideBoxCaret(); Invalidate(); };
         Box.LostFocus += (_, _) => { _focused = false; Invalidate(); };
