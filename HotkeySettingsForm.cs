@@ -340,7 +340,8 @@ public sealed class HotkeySettingsForm : Form
                 return string.Empty;
 
             int count = doc.RootElement.GetArrayLength();
-            return count == 1 ? "  ·  1 Plugin aktiv" : $"  ·  {count} Plugins aktiv";
+            if (count <= 0) return string.Empty;
+            return count == 1 ? " · 1 Plugin" : $" · {count} Plugins";
         }
         catch
         {

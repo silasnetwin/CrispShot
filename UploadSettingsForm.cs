@@ -79,7 +79,7 @@ public sealed class UploadSettingsForm : Form
         _header.MouseDown += Header_MouseDown;
         var title = new Label { Text = "CrispShot", Font = new Font("Segoe UI Semibold", 12.5f, FontStyle.Bold), AutoSize = true, Location = new Point(18, 14), BackColor = Color.Transparent };
         title.MouseDown += Header_MouseDown;
-        var subtitle = new Label { Text = "Schnell-Upload & Link teilen", Font = new Font("Segoe UI", 9.5f), AutoSize = true, Location = new Point(104, 17), BackColor = Color.Transparent };
+        var subtitle = new Label { Text = "Schnell-Upload & Link teilen", UseMnemonic = false, Font = new Font("Segoe UI", 9.5f), AutoSize = true, Location = new Point(104, 17), BackColor = Color.Transparent };
         subtitle.MouseDown += Header_MouseDown;
         _closeBtn = new Panel { Size = new Size(40, 32), Location = new Point(ClientSize.Width - 46, 10), BackColor = Color.Transparent };
         _closeBtn.Paint += CloseBtn_Paint;
@@ -120,8 +120,8 @@ public sealed class UploadSettingsForm : Form
         _ncFolder = MakeField(_nextcloudPanel, "Remote-Ordner", _working.NextcloudRemoteFolder, 120, inputX, 200);
         _ncShare = new ToggleSwitch { Location = new Point(inputX, 168), IsOn = _working.NextcloudCreatePublicShare };
         _nextcloudPanel.Controls.Add(_ncShare);
-        _nextcloudPanel.Controls.Add(MakeLabel("Oeffentlichen Link erstellen", inputX + 50, 170));
-        AddHint(_nextcloudPanel, "Upload per WebDAV, danach oeffentlicher Share-Link per OCS API.", left, 200);
+        _nextcloudPanel.Controls.Add(MakeLabel("Öffentlichen Link erstellen", inputX + 50, 170));
+        AddHint(_nextcloudPanel, "Upload per WebDAV, danach öffentlicher Share-Link per OCS API.", left, 200);
         Controls.Add(_nextcloudPanel);
 
         // S3 panel
@@ -157,7 +157,7 @@ public sealed class UploadSettingsForm : Form
         _saveBtn.Click += (_, _) => Save();
         _cancelBtn = new ThemedButton("Abbrechen") { Location = new Point(142, bottomY + 1), Size = new Size(100, 32) };
         _cancelBtn.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
-        _historyBtn = new ThemedButton("Verlauf oeffnen") { Location = new Point(250, bottomY + 1), Size = new Size(120, 32) };
+        _historyBtn = new ThemedButton("Verlauf öffnen") { Location = new Point(250, bottomY + 1), Size = new Size(120, 32) };
         _historyBtn.Click += (_, _) => OpenHistory();
         Controls.AddRange(new Control[] { _status, _saveBtn, _cancelBtn, _historyBtn });
 
@@ -176,6 +176,7 @@ public sealed class UploadSettingsForm : Form
     {
         panel.Controls.Add(MakeLabel(label, 24, top + 6));
         var field = new RoundedField(value ?? "") { Location = new Point(inputX, top), Size = new Size(width, 32) };
+        field.Box.BorderStyle = BorderStyle.None;
         panel.Controls.Add(field);
         return field;
     }
