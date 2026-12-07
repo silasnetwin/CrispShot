@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -740,6 +740,7 @@ public sealed class OverlayForm : Form
         int swatch = 22;
         int extra = 0;
         if (CrispShotPluginRuntime.MacFrameEnabled) extra += btn + pad;
+        if (CrispShotPluginRuntime.StudioFrameEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.MarkdownLinkEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.QrTextExtractEnabled) extra += btn + pad;
         int totalW = (btn * 5) + (pad * 4) + sep + (swatch * 4 + pad * 3) + sep + (26 * 3 + pad * 2) + sep + (btn * 4) + (pad * 3) + 20 + extra + (extra > 0 ? sep : 0);
@@ -797,8 +798,11 @@ public sealed class OverlayForm : Form
         cx += pad;
         cx = DrawToolButton(g, cx, y, btn, "▢", "Rechteck", EditorTool.Rect, _activeTool == EditorTool.Rect);
         cx += pad;
-        cx = DrawToolButton(g, cx, y, btn, "▦", "Zensieren", EditorTool.Pixelate, _activeTool == EditorTool.Pixelate);
-        cx += pad;
+        if (CrispShotPluginRuntime.PrivacyBlurEnabled)
+        {
+            cx = DrawToolButton(g, cx, y, btn, "B", "Blur / Schwärzen (Plugin)", EditorTool.Pixelate, _activeTool == EditorTool.Pixelate);
+            cx += pad;
+        }
         cx = DrawToolButton(g, cx, y, btn, "T", "Text", EditorTool.Text, _activeTool == EditorTool.Text);
         cx += sep;
 
@@ -861,15 +865,21 @@ public sealed class OverlayForm : Form
         cx = DrawActionButton(g, cx, y, btn, "📋", "Kopieren (Enter / Strg+C)", ConfirmSelection, _ui.ActionCopyBg);
         cx += pad;
 
-        if (CrispShotPluginRuntime.MacFrameEnabled || CrispShotPluginRuntime.MarkdownLinkEnabled || CrispShotPluginRuntime.QrTextExtractEnabled)
+                if (CrispShotPluginRuntime.MacFrameEnabled || CrispShotPluginRuntime.MarkdownLinkEnabled || CrispShotPluginRuntime.QrTextExtractEnabled || CrispShotPluginRuntime.StudioFrameEnabled)
         {
-            // separator
-            using (var sepPen = new Pen(_ui.Separator)) g.DrawLine(sepPen, cx + sep / 2 - 2, y + 6, cx + sep / 2 - 2, y + btn - 6);
-            cx += sep;
+            cx += 4;
+            using var sepPen2 = new Pen(Color.FromArgb(60, 255, 255, 255));
+            g.DrawLine(sepPen2, cx, y + 4, cx, y + btn - 4);
+            cx += 8;
         }
         if (CrispShotPluginRuntime.MacFrameEnabled)
         {
-            cx = DrawActionButton(g, cx, y, btn, "◠", "macOS Frame aktiv (Plugin)", () => { CrispShotPluginRuntime.MacFrameEnabled = !CrispShotPluginRuntime.MacFrameEnabled; Invalidate(); }, Color.FromArgb(60, 120, 140, 255));
+            cx = DrawActionButton(g, cx, y, btn, "M", "macOS Frame aktiv (Plugin)", () => { CrispShotPluginRuntime.MacFrameEnabled = !CrispShotPluginRuntime.MacFrameEnabled; Invalidate(); }, Color.FromArgb(60, 120, 140, 255));
+            cx += pad;
+        }
+        if (CrispShotPluginRuntime.StudioFrameEnabled)
+        {
+            cx = DrawActionButton(g, cx, y, btn, "S", "Studio Frame aktiv (Plugin)", () => { /* always on when plugin active */ }, Color.FromArgb(60, 140, 140, 150));
             cx += pad;
         }
         if (CrispShotPluginRuntime.MarkdownLinkEnabled)
@@ -1728,14 +1738,25 @@ public sealed class OverlayForm : Form
         {
             result = RenderResult();
             var toCopy = result;
-            if (CrispShotPluginRuntime.MacFrameEnabled)
+            if (CrispShotPluginRuntime.StudioFrameEnabled)
+            {
+                framed = CrispShotPluginRuntime.ApplyStudioFrame(result);
+                toCopy = framed;
+                CopyToClipboardWithRetry(toCopy);
+                _notify?.Invoke("Screenshot (Studio Frame) in Zwischenablage kopiert.");
+            }
+            else if (CrispShotPluginRuntime.MacFrameEnabled)
             {
                 framed = CrispShotPluginRuntime.ApplyMacFrame(result);
                 toCopy = framed;
+                CopyToClipboardWithRetry(toCopy);
+                _notify?.Invoke("Screenshot (macOS Frame) in Zwischenablage kopiert.");
             }
-            // Copy first; dispose the bitmap only after clipboard transfer completed.
-            CopyToClipboardWithRetry(toCopy);
-            _notify?.Invoke(CrispShotPluginRuntime.MacFrameEnabled ? "Screenshot (macOS Frame) in Zwischenablage kopiert." : "Screenshot in Zwischenablage kopiert.");
+            else
+            {
+                CopyToClipboardWithRetry(toCopy);
+                _notify?.Invoke("Screenshot in Zwischenablage kopiert.");
+            }
         }
         catch (Exception ex)
         {
@@ -1932,7 +1953,12 @@ public sealed class OverlayForm : Form
         {
             result = RenderResult();
             Bitmap toSave = result;
-            if (CrispShotPluginRuntime.MacFrameEnabled)
+            if (CrispShotPluginRuntime.StudioFrameEnabled)
+            {
+                framed = CrispShotPluginRuntime.ApplyStudioFrame(result);
+                toSave = framed;
+            }
+            else if (CrispShotPluginRuntime.MacFrameEnabled)
             {
                 framed = CrispShotPluginRuntime.ApplyMacFrame(result);
                 toSave = framed;

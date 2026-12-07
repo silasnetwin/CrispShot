@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Text.Json;
@@ -28,6 +28,8 @@ internal static class CrispShotPluginRuntime
     public static bool MacFrameEnabled;
     public static bool MarkdownLinkEnabled;
     public static bool QrTextExtractEnabled;
+    public static bool StudioFrameEnabled;
+    public static bool PrivacyBlurEnabled;
 
     public static void Start()
     {
@@ -109,10 +111,69 @@ internal static class CrispShotPluginRuntime
         MacFrameEnabled = snap.Any(p => p.Id.Equals("crispshot-macos-frame", StringComparison.OrdinalIgnoreCase));
         MarkdownLinkEnabled = snap.Any(p => p.Id.Equals("crispshot-markdown-link", StringComparison.OrdinalIgnoreCase));
         QrTextExtractEnabled = snap.Any(p => p.Id.Equals("crispshot-qr-text-extract", StringComparison.OrdinalIgnoreCase));
+
+        bool studioPlugin = snap.Any(p => p.Id.Equals("crispshot-studio-frame-blur", StringComparison.OrdinalIgnoreCase));
+        StudioFrameEnabled = studioPlugin;
+        PrivacyBlurEnabled = studioPlugin;
     }
 
     public static List<CrispShotPlugin> Snapshot() { lock (_gate) return _plugins.ToList(); }
 
+    public static Bitmap ApplyStudioFrame(Bitmap source)
+    {
+        int pad = 56;
+        int radius = 18;
+        int shadow = 28;
+        int outerW = source.Width + pad * 2 + shadow * 2;
+        int outerH = source.Height + pad * 2 + shadow * 2;
+        var bmp = new Bitmap(outerW, outerH, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.Clear(Color.Transparent);
+
+            var bgRect = new Rectangle(0, 0, outerW, outerH);
+            using (var lg = new LinearGradientBrush(bgRect, Color.FromArgb(255, 244, 244, 246), Color.FromArgb(255, 224, 226, 232), LinearGradientMode.ForwardDiagonal))
+                g.FillRectangle(lg, bgRect);
+
+            // subtle center glow
+            using (var glowPath = new GraphicsPath())
+            {
+                glowPath.AddEllipse(outerW / 2 - outerW / 3, outerH / 2 - outerH / 3, outerW * 2 / 3, outerH * 2 / 3);
+                using var pgb = new PathGradientBrush(glowPath) { CenterColor = Color.FromArgb(90, 255, 255, 255), SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) } };
+                g.FillPath(pgb, glowPath);
+            }
+
+            var cardRect = new Rectangle(shadow + pad, shadow + pad, source.Width, source.Height);
+            // soft shadow
+            for (int i = shadow; i > 0; i -= 2)
+            {
+                int alpha = (int)(22 * (1.0 - (double)i / shadow));
+                using var sb = new SolidBrush(Color.FromArgb(alpha, 20, 22, 30));
+                var sr = new Rectangle(cardRect.X - i / 2, cardRect.Y + i / 3, cardRect.Width + i, cardRect.Height + i);
+                FillRoundRect(g, sb, sr, radius + i / 3);
+            }
+
+            using (var path = RoundPath(cardRect, radius))
+            {
+                g.SetClip(path);
+                g.DrawImage(source, cardRect.X, cardRect.Y, source.Width, source.Height);
+                g.ResetClip();
+                using var border = new Pen(Color.FromArgb(80, 255, 255, 255), 1);
+                g.DrawPath(border, path);
+            }
+        }
+        return bmp;
+    }
+
+    private static void FillRoundRect(Graphics g, Brush b, Rectangle r, int radius)
+    {
+        if (r.Width <= 0 || r.Height <= 0) return;
+        using var path = RoundPath(r, Math.Max(1, radius));
+        g.FillPath(b, path);
+    }
     public static Bitmap ApplyMacFrame(Bitmap source)
     {
         // Wrap screenshot with rounded corners, macOS title bar, shadow, gradient background
