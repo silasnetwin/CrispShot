@@ -55,6 +55,7 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             // Theme is applied after settings load in TrayApplicationContext, but set a sane default early.
             ApplyTheme(ThemeMode.System);
+            CrispShotPluginRuntime.Start();
             Application.Run(new TrayApplicationContext());
         }
         finally
@@ -158,27 +159,43 @@ internal sealed class TrayApplicationContext : ApplicationContext
         const uint CMD_UPDATE = 4;
         const uint CMD_UNINSTALL = 5;
         const uint CMD_EXIT = 6;
+        const uint CMD_MAC_FRAME = 7;
+        const uint CMD_MARKDOWN = 8;
 
+        CrispShotPluginRuntime.Reload();
         string hotkey = $"\t{_settings.Hotkey.DisplayString()}";
+        var macLabel = (CrispShotPluginRuntime.MacFrameEnabled ? "✓ " : "") + "macOS Frame (Plugin)";
+        var mdLabel = (CrispShotPluginRuntime.MarkdownLinkEnabled ? "✓ " : "") + "Markdown-Link Export (Plugin)";
         var selected = NativeTrayMenu.Show(_menuOwner.Handle,
             new NativeTrayMenu.MenuItem(CMD_CAPTURE, $"Screenshot aufnehmen{hotkey}"),
             new NativeTrayMenu.MenuItem(CMD_FOLDER, "Screenshot-Ordner öffnen"),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_MAC_FRAME, macLabel),
+            new NativeTrayMenu.MenuItem(CMD_MARKDOWN, mdLabel),
+            new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
             new NativeTrayMenu.MenuItem(CMD_UPDATE, "Nach Updates suchen..."),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
-            new NativeTrayMenu.MenuItem(CMD_UNINSTALL, "Deinstallieren..."),
-            new NativeTrayMenu.MenuItem(CMD_EXIT, "Beenden")
-        );
+            new NativeTrayMenu.MenuItem(CMD_UNINSTALL, "CrispShot deinstallieren..."),
+            new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_EXIT, "Beenden"));
 
         switch (selected)
         {
             case CMD_CAPTURE: StartCapture(); break;
             case CMD_FOLDER: OpenSaveFolder(); break;
+            case CMD_MAC_FRAME:
+                CrispShotPluginRuntime.MacFrameEnabled = !CrispShotPluginRuntime.MacFrameEnabled;
+                _tray.ShowBalloonTip(1500, "CrispShot", CrispShotPluginRuntime.MacFrameEnabled ? "macOS Frame aktiviert (für diese Sitzung)." : "macOS Frame deaktiviert.", ToolTipIcon.Info);
+                break;
+            case CMD_MARKDOWN:
+                CrispShotPluginRuntime.MarkdownLinkEnabled = !CrispShotPluginRuntime.MarkdownLinkEnabled;
+                _tray.ShowBalloonTip(1500, "CrispShot", CrispShotPluginRuntime.MarkdownLinkEnabled ? "Markdown-Link Export aktiviert." : "Markdown-Link Export deaktiviert.", ToolTipIcon.Info);
+                break;
             case CMD_SETTINGS: ShowSettings(); break;
             case CMD_UPDATE: _ = CheckForUpdatesAsync(userInitiated: true); break;
             case CMD_UNINSTALL: UninstallApp(); break;
-            case CMD_EXIT: ExitApp(); break;
+            case CMD_EXIT: ExitThreadCore(); break;
         }
     }
 
@@ -564,3 +581,5 @@ internal static class AppIconFactory
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 }
+
+
