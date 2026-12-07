@@ -1,23 +1,59 @@
+using System.ComponentModel;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+
 namespace CrispShot;
 
 public sealed class HotkeySettingsForm : Form
 {
+    // Layout (designed at 96 DPI; scaled automatically by AutoScaleMode.Dpi)
+    private const int MarginLeft = 24;
+    private const int CardTop = 92;
+    private const int CardWidth = 472;
+    private const int CardHeight = 496;
+    private const int CardPad = 20;
+    private const int RowControlX = 116;
+
+    private readonly InputField _hotkeyField;
     private readonly TextBox _hotkeyInput;
     private readonly Label _status;
-    private readonly Button _save;
+    private readonly RoundButton _save;
+    private readonly RoundButton _cancel;
+    private readonly InputField _folderField;
     private readonly TextBox _folderInput;
-    private readonly CheckBox _autoStart;
+    private readonly RoundButton _browse;
+    private readonly RoundButton _openFolder;
     private readonly CheckBox _showEditor;
-    private readonly ComboBox _themeMode;
+    private readonly CheckBox _autoStart;
     private readonly CheckBox _autoUpdate;
-    private readonly Button _cancel;
+    private readonly SegmentedControl _themeSeg;
+    private readonly RoundedPanel _card;
+
+    private readonly Label _title;
+    private readonly Label _subtitle;
+    private readonly List<Label> _sectionLabels = new();
+    private readonly List<Label> _rowLabels = new();
+    private readonly List<Label> _hintLabels = new();
+    private readonly List<Label> _toggleLabels = new();
+    private readonly List<Control> _cardChildren = new();
+    private readonly List<ToggleSwitch> _toggles = new();
+
+    private ThemeMode _selectedTheme;
     private HotkeySetting _pendingHotkey;
+
+    // Current palette
+    private bool _light;
+    private Color _formBg, _cardBg, _cardBorder, _fg, _fg2, _fg3;
+    private Color _inputBg, _inputFg, _inputBorder, _accent, _sep;
+    private Color _btnBg, _btnFg, _btnBorder, _btnHover;
+    private Color _switchOff, _switchThumb;
 
     public AppSettings UpdatedSettings { get; private set; }
 
     public HotkeySettingsForm(AppSettings current)
     {
         _pendingHotkey = current.Hotkey.Clone();
+        _selectedTheme = current.ThemeMode;
         UpdatedSettings = new AppSettings
         {
             Hotkey = current.Hotkey.Clone(),
@@ -34,250 +70,406 @@ public sealed class HotkeySettingsForm : Form
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
+        AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(500, 560);
+        ClientSize = new Size(520, 668);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
         KeyPreview = true;
+        DoubleBuffered = true;
 
-        var title = new Label
+        TrySetAppIcon();
+
+        _title = new Label
         {
             Text = "Einstellungen",
-            Font = new Font("Segoe UI Semibold", 16f, FontStyle.Bold),
+            Font = new Font("Segoe UI Semibold", 18f, FontStyle.Bold),
             AutoSize = true,
-            Location = new Point(20, 18)
+            Location = new Point(MarginLeft, 18)
         };
 
-        var subtitle = new Label
+        _subtitle = new Label
         {
             Text = "CrispShot läuft im Hintergrund. Hotkey drücken, Bereich wählen, fertig.",
             Font = new Font("Segoe UI", 9f),
             AutoSize = false,
-            Size = new Size(450, 20),
-            Location = new Point(22, 52)
+            Size = new Size(470, 20),
+            Location = new Point(MarginLeft + 2, 54)
         };
 
-        // --- Capture / Hotkey ---
-        var hotkeyLabel = MakeLabel("Hotkey:", new Point(22, 92));
+        _card = new RoundedPanel
+        {
+            Location = new Point(MarginLeft, CardTop),
+            Size = new Size(CardWidth, CardHeight),
+            Radius = 12
+        };
+        _card.Separators.AddRange([106, 218, 388]);
+
+        // --- Aufnahme ---
+        AddSection("AUFNAHME", 12);
+
+        _rowLabels.Add(AddCardLabel("Hotkey:", new Point(CardPad, 45), isRowLabel: true));
+
         _hotkeyInput = new TextBox
         {
-            Location = new Point(140, 88),
-            Size = new Size(230, 28),
             ReadOnly = true,
             Text = _pendingHotkey.DisplayString(),
-            BorderStyle = BorderStyle.FixedSingle
+            Font = new Font("Segoe UI", 10f)
         };
-
-        var hotkeyHint = MakeHint("Klick ins Feld und Tastenkombination drücken.", new Point(140, 118), new Size(330, 18));
-
-        _status = new Label
+        _hotkeyField = new InputField(_hotkeyInput)
         {
-            Text = $"Aktuell: {_pendingHotkey.DisplayString()}",
-            AutoSize = false,
-            Location = new Point(140, 136),
-            Size = new Size(330, 18),
-            Font = new Font("Segoe UI", 8.5f)
+            Location = new Point(RowControlX, 38),
+            Size = new Size(CardWidth - RowControlX - CardPad, 32)
         };
+        AddCardControl(_hotkeyField);
 
-        // --- Folder ---
-        var folderLabel = MakeLabel("Speicherordner:", new Point(22, 170));
+        _status = AddCardLabel($"Aktuell: {_pendingHotkey.DisplayString()} – klick ins Feld zum Ändern.", new Point(RowControlX, 76), isHint: true, size: new Size(340, 16));
+
+        // --- Speichern ---
+        AddSection("SPEICHERN", 118);
+
+        _rowLabels.Add(AddCardLabel("Speicherordner:", new Point(CardPad, 147), isRowLabel: true));
+
         _folderInput = new TextBox
         {
-            Location = new Point(140, 166),
-            Size = new Size(230, 28),
             Text = current.ResolveSaveFolder(),
-            Font = new Font("Segoe UI", 9f),
-            BorderStyle = BorderStyle.FixedSingle
+            Font = new Font("Segoe UI", 9.5f)
         };
+        _folderField = new InputField(_folderInput)
+        {
+            Location = new Point(RowControlX, 140),
+            Size = new Size(248, 32)
+        };
+        AddCardControl(_folderField);
 
-        var browse = MakeButton("Durchsuchen", new Point(378, 164), new Size(96, 30));
-        browse.Click += (_, _) => BrowseFolder();
+        _browse = MakeButton("Durchsuchen", new Point(RowControlX + 256, 140), new Size(84, 32));
+        _browse.Click += (_, _) => BrowseFolder();
+        AddCardControl(_browse);
 
-        var openFolder = MakeButton("Öffnen", new Point(378, 198), new Size(96, 30));
-        openFolder.Click += (_, _) => OpenFolderFromInput();
+        _openFolder = MakeButton("Im Explorer öffnen", new Point(RowControlX, 182), new Size(140, 28));
+        _openFolder.Click += (_, _) => OpenFolderFromInput();
+        AddCardControl(_openFolder);
 
-        // --- Options ---
-        _showEditor = MakeCheckBox("Editor-Leiste nach Auswahl anzeigen", new Point(22, 246));
+        // --- Verhalten ---
+        AddSection("VERHALTEN", 230);
+
+        _showEditor = AddToggle("Editor-Leiste nach Auswahl anzeigen", 252);
         _showEditor.Checked = !current.QuickCopyMode;
+        _hintLabels.Add(AddCardLabel("Aus: Auswahl wird sofort in die Zwischenablage kopiert (Schnell-Modus).", new Point(CardPad, 286), isHint: true, size: new Size(430, 16)));
 
-        var editorHint = MakeHint("Aus: Auswahl wird sofort in die Zwischenablage kopiert (Schnell-Modus).", new Point(42, 270), new Size(430, 18));
-
-        _autoStart = MakeCheckBox("Mit Windows starten (Autostart)", new Point(22, 302));
+        _autoStart = AddToggle("Mit Windows starten (Autostart)", 308);
         _autoStart.Checked = current.AutoStart;
 
-        _autoUpdate = MakeCheckBox("Automatisch nach Updates suchen", new Point(22, 332));
+        _autoUpdate = AddToggle("Automatisch nach Updates suchen", 348);
         _autoUpdate.Checked = current.AutoUpdate;
 
-        // --- Appearance ---
-        var themeLabel = MakeLabel("Darstellung:", new Point(22, 374));
-        _themeMode = new ComboBox
+        // --- Darstellung ---
+        AddSection("DARSTELLUNG", 400);
+
+        _rowLabels.Add(AddCardLabel("Darstellung:", new Point(CardPad, 433), isRowLabel: true));
+
+        _themeSeg = new SegmentedControl
         {
-            Location = new Point(140, 370),
-            Size = new Size(180, 28),
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Flat
+            Location = new Point(RowControlX, 426),
+            Size = new Size(260, 30),
+            Items = ["System", "Hell", "Dunkel"]
         };
-        _themeMode.Items.Add(new ThemeChoice("System", ThemeMode.System));
-        _themeMode.Items.Add(new ThemeChoice("Hell", ThemeMode.Light));
-        _themeMode.Items.Add(new ThemeChoice("Dunkel", ThemeMode.Dark));
-        _themeMode.SelectedIndex = current.ThemeMode switch
+        _themeSeg.SelectedIndex = _selectedTheme switch
         {
             ThemeMode.Light => 1,
             ThemeMode.Dark => 2,
             _ => 0
         };
-        _themeMode.SelectedIndexChanged += (_, _) => ApplyTheme(SelectedThemeMode());
+        _themeSeg.SelectedIndexChanged += (_, _) =>
+        {
+            _selectedTheme = _themeSeg.SelectedIndex switch
+            {
+                1 => ThemeMode.Light,
+                2 => ThemeMode.Dark,
+                _ => ThemeMode.System
+            };
+            ApplyTheme(_selectedTheme);
+        };
+        AddCardControl(_themeSeg);
 
-        var themeHint = MakeHint("\"System\" folgt der Windows-Einstellung automatisch.", new Point(140, 402), new Size(330, 18));
+        _hintLabels.Add(AddCardLabel("\"System\" folgt automatisch der Windows-Einstellung.", new Point(RowControlX, 462), isHint: true, size: new Size(340, 16)));
 
         // --- Buttons ---
-        _save = new Button
-        {
-            Text = "Speichern",
-            Location = new Point(278, 500),
-            Size = new Size(100, 34),
-            FlatStyle = FlatStyle.Flat
-        };
-        _save.FlatAppearance.BorderSize = 0;
-        _save.Click += (_, _) => SaveAndClose();
-
-        _cancel = new Button
+        _cancel = new RoundButton
         {
             Text = "Abbrechen",
-            Location = new Point(386, 500),
-            Size = new Size(92, 34),
-            FlatStyle = FlatStyle.Flat,
+            Location = new Point(306, 612),
+            Size = new Size(88, 36),
             DialogResult = DialogResult.Cancel
         };
         _cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
 
-        Controls.AddRange([
-            title, subtitle,
-            hotkeyLabel, _hotkeyInput, hotkeyHint, _status,
-            folderLabel, _folderInput, browse, openFolder,
-            _showEditor, editorHint,
-            _autoStart, _autoUpdate,
-            themeLabel, _themeMode, themeHint,
-            _save, _cancel
-        ]);
+        _save = new RoundButton
+        {
+            Text = "Speichern",
+            Location = new Point(402, 612),
+            Size = new Size(94, 36)
+        };
+        _save.Click += (_, _) => SaveAndClose();
 
+        Controls.AddRange([_title, _subtitle, _card, _cancel, _save]);
         AcceptButton = _save;
         CancelButton = _cancel;
 
         ApplyTheme(current.ThemeMode);
     }
 
-    private static Label MakeLabel(string text, Point location) => new()
+    private void TrySetAppIcon()
     {
-        Text = text,
-        AutoSize = true,
-        Location = location
-    };
-
-    private static Label MakeHint(string text, Point location, Size size) => new()
-    {
-        Text = text,
-        AutoSize = false,
-        Location = location,
-        Size = size,
-        Font = new Font("Segoe UI", 8.5f)
-    };
-
-    private static CheckBox MakeCheckBox(string text, Point location) => new()
-    {
-        Text = text,
-        AutoSize = true,
-        Location = location
-    };
-
-    private static Button MakeButton(string text, Point location, Size size)
-    {
-        var b = new Button
+        try
         {
-            Text = text,
-            Location = location,
-            Size = size,
-            FlatStyle = FlatStyle.Flat
-        };
-        b.FlatAppearance.BorderSize = 1;
-        return b;
+            string? exe = Environment.ProcessPath;
+            Icon? icon = null;
+            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe) &&
+                Path.GetFileName(exe).Equals("CrispShot.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                icon = Icon.ExtractAssociatedIcon(exe);
+            }
+            Icon = icon ?? AppIconFactory.Create();
+        }
+        catch
+        {
+            try { Icon = AppIconFactory.Create(); } catch { }
+        }
     }
 
-    private ThemeMode SelectedThemeMode() => (_themeMode.SelectedItem as ThemeChoice)?.Mode ?? ThemeMode.System;
+    // ------------------------------------------------------------- theming
 
     private void ApplyTheme(ThemeMode mode)
     {
-        bool light = ThemeResolver.Resolve(mode) == EffectiveTheme.Light;
+        _light = ThemeResolver.Resolve(mode) == EffectiveTheme.Light;
 
-        var bg = light ? Color.FromArgb(245, 245, 247) : Color.FromArgb(28, 28, 28);
-        var fg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
-        var fg2 = light ? Color.FromArgb(110, 110, 115) : Color.FromArgb(150, 150, 150);
-        var fg3 = light ? Color.FromArgb(60, 60, 67) : Color.FromArgb(210, 210, 210);
-        var inputBg = light ? Color.White : Color.FromArgb(40, 40, 40);
-        var inputFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
-        var btnBg = light ? Color.White : Color.FromArgb(45, 45, 45);
-        var btnFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(230, 230, 230);
-        var btnBorder = light ? Color.FromArgb(210, 210, 215) : Color.FromArgb(70, 70, 70);
-        var accent = light ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 120, 212);
-
-        BackColor = bg;
-        ForeColor = fg;
-
-        foreach (Control c in Controls)
+        if (_light)
         {
-            switch (c)
-            {
-                case Button b when b == _save:
-                    b.BackColor = accent;
-                    b.ForeColor = Color.White;
-                    b.FlatAppearance.BorderColor = accent;
-                    b.FlatAppearance.BorderSize = 0;
-                    break;
-                case Button b:
-                    b.BackColor = btnBg;
-                    b.ForeColor = btnFg;
-                    b.FlatAppearance.BorderColor = btnBorder;
-                    b.FlatAppearance.BorderSize = 1;
-                    break;
-                case TextBox tb:
-                    tb.BackColor = inputBg;
-                    tb.ForeColor = inputFg;
-                    break;
-                case ComboBox cb:
-                    cb.BackColor = inputBg;
-                    cb.ForeColor = inputFg;
-                    break;
-                case CheckBox cb:
-                    cb.ForeColor = fg;
-                    cb.BackColor = Color.Transparent;
-                    break;
-                case Label lbl:
-                    if (lbl.Font.Size >= 15f)
-                        lbl.ForeColor = fg;
-                    else if (lbl.Font.Size <= 8.5f)
-                        lbl.ForeColor = (lbl == _status && (_status.ForeColor == Color.DarkGreen || _status.ForeColor == Color.DarkOrange || _status.ForeColor == Color.SeaGreen || _status.ForeColor == Color.Orange)) ? _status.ForeColor : fg2;
-                    else if (lbl.Text is "Hotkey:" or "Speicherordner:" or "Darstellung:")
-                        lbl.ForeColor = fg3;
-                    else
-                        lbl.ForeColor = fg2;
-                    break;
-            }
+            _formBg = Color.FromArgb(242, 242, 247);
+            _cardBg = Color.White;
+            _cardBorder = Color.FromArgb(229, 229, 234);
+            _fg = Color.FromArgb(29, 29, 31);
+            _fg2 = Color.FromArgb(110, 110, 115);
+            _fg3 = Color.FromArgb(60, 60, 67);
+            _inputBg = Color.FromArgb(242, 242, 247);
+            _inputFg = Color.FromArgb(29, 29, 31);
+            _inputBorder = Color.FromArgb(209, 209, 214);
+            _accent = Color.FromArgb(0, 122, 255);
+            _sep = Color.FromArgb(229, 229, 234);
+            _btnBg = Color.White;
+            _btnFg = Color.FromArgb(29, 29, 31);
+            _btnBorder = Color.FromArgb(209, 209, 214);
+            _btnHover = Color.FromArgb(242, 242, 247);
+            _switchOff = Color.FromArgb(174, 174, 178);
+            _switchThumb = Color.White;
+        }
+        else
+        {
+            _formBg = Color.FromArgb(28, 28, 30);
+            _cardBg = Color.FromArgb(44, 44, 46);
+            _cardBorder = Color.FromArgb(58, 58, 60);
+            _fg = Color.FromArgb(242, 242, 247);
+            _fg2 = Color.FromArgb(142, 142, 147);
+            _fg3 = Color.FromArgb(209, 209, 214);
+            _inputBg = Color.FromArgb(58, 58, 60);
+            _inputFg = Color.FromArgb(242, 242, 247);
+            _inputBorder = Color.FromArgb(72, 72, 74);
+            _accent = Color.FromArgb(10, 132, 255);
+            _sep = Color.FromArgb(58, 58, 60);
+            _btnBg = Color.FromArgb(58, 58, 60);
+            _btnFg = Color.FromArgb(242, 242, 247);
+            _btnBorder = Color.FromArgb(72, 72, 74);
+            _btnHover = Color.FromArgb(72, 72, 74);
+            _switchOff = Color.FromArgb(99, 99, 102);
+            _switchThumb = Color.White;
         }
 
-        // Keep semantic status color if set.
+        BackColor = _formBg;
+        ForeColor = _fg;
+
+        _title.ForeColor = _fg;
+        _subtitle.ForeColor = _fg2;
+
+        _card.FillColor = _cardBg;
+        _card.BorderColor = _cardBorder;
+        _card.SeparatorColor = _sep;
+        _card.Invalidate();
+
+        foreach (var c in _cardChildren)
+            c.BackColor = _cardBg;
+
+        foreach (var l in _sectionLabels) l.ForeColor = _fg2;
+        foreach (var l in _rowLabels) l.ForeColor = _fg3;
+        foreach (var l in _hintLabels) l.ForeColor = _fg2;
+        foreach (var l in _toggleLabels) l.ForeColor = _fg;
+
+        _hotkeyField.FillColor = _inputBg;
+        _hotkeyField.BorderColor = _inputBorder;
+        _hotkeyField.FocusColor = _accent;
+        _hotkeyField.Invalidate();
+        _hotkeyInput.BackColor = _inputBg;
+        _hotkeyInput.ForeColor = _inputFg;
+
+        _folderField.FillColor = _inputBg;
+        _folderField.BorderColor = _inputBorder;
+        _folderField.FocusColor = _accent;
+        _folderField.Invalidate();
+        _folderInput.BackColor = _inputBg;
+        _folderInput.ForeColor = _inputFg;
+
+        foreach (var t in _toggles)
+        {
+            t.OnColor = _accent;
+            t.OffColor = _switchOff;
+            t.ThumbColor = _switchThumb;
+            t.Invalidate();
+        }
+
+        _themeSeg.TrackColor = _inputBg;
+        _themeSeg.SelectedColor = _accent;
+        _themeSeg.TextColor = _fg;
+        _themeSeg.SelectedTextColor = Color.White;
+        _themeSeg.Invalidate();
+
+        StyleSecondary(_browse);
+        StyleSecondary(_openFolder);
+        StyleSecondary(_cancel);
+
+        _save.FillColor = _accent;
+        _save.HoverColor = ControlPaint.Light(_accent, 0.12f);
+        _save.BorderColor = Color.Empty;
+        _save.TextColor = Color.White;
+        _save.Invalidate();
+
+        // Keep semantic status color when set (valid/invalid hotkey), otherwise muted.
         if (_status.ForeColor != Color.DarkGreen && _status.ForeColor != Color.DarkOrange &&
-            _status.ForeColor != Color.SeaGreen && _status.ForeColor != Color.Orange)
+            _status.ForeColor != Color.SeaGreen && _status.ForeColor != Color.Orange &&
+            _status.ForeColor != Color.FromArgb(48, 209, 88))
         {
-            _status.ForeColor = fg2;
+            _status.ForeColor = _fg2;
+        }
+
+        UpdateTitleBarTheme();
+    }
+
+    private void StyleSecondary(RoundButton b)
+    {
+        b.FillColor = _btnBg;
+        b.HoverColor = _btnHover;
+        b.BorderColor = _btnBorder;
+        b.TextColor = _btnFg;
+        b.Invalidate();
+    }
+
+    // -------------------------------------------------------------- titlebar
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        UpdateTitleBarTheme();
+    }
+
+    private void UpdateTitleBarTheme()
+    {
+        if (!IsHandleCreated) return;
+        try
+        {
+            int dark = _light ? 0 : 1;
+            if (DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)) != 0)
+                DwmSetWindowAttribute(Handle, 19, ref dark, sizeof(int));
+        }
+        catch { }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+
+        // Soft shadow behind the main card.
+        var r = new Rectangle(_card.Left, _card.Top + 2, _card.Width, _card.Height);
+        for (int i = 4; i >= 1; i--)
+        {
+            int alpha = _light ? 6 : 14;
+            using var b = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0));
+            e.Graphics.FillRoundedRectangleCompat(b, Rectangle.Inflate(r, i, i), 12 + i);
         }
     }
 
-    private sealed class ThemeChoice
+    // ------------------------------------------------------------- builders
+
+    private void AddSection(string text, int y)
     {
-        public string Label { get; }
-        public ThemeMode Mode { get; }
-        public ThemeChoice(string label, ThemeMode mode) { Label = label; Mode = mode; }
-        public override string ToString() => Label;
+        var label = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            Location = new Point(CardPad, y),
+            Font = new Font("Segoe UI", 8.25f, FontStyle.Bold)
+        };
+        _sectionLabels.Add(label);
+        AddCardControl(label);
     }
+
+    private Label AddCardLabel(string text, Point location, bool isRowLabel = false, bool isHint = false, Size? size = null)
+    {
+        var label = new Label
+        {
+            Text = text,
+            AutoSize = size == null,
+            Location = location,
+            Font = isHint ? new Font("Segoe UI", 8.5f) : Font
+        };
+        if (size != null) label.Size = size.Value;
+        if (isRowLabel) _rowLabels.Add(label);
+        else if (isHint) _hintLabels.Add(label);
+        AddCardControl(label);
+        return label;
+    }
+
+    private ToggleSwitch AddToggle(string text, int rowTop)
+    {
+        var label = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            Location = new Point(CardPad, rowTop + 7)
+        };
+        _toggleLabels.Add(label);
+        AddCardControl(label);
+
+        var toggle = new ToggleSwitch
+        {
+            Location = new Point(CardWidth - CardPad - 44, rowTop + 4),
+            Size = new Size(44, 24)
+        };
+        _toggles.Add(toggle);
+        AddCardControl(toggle);
+
+        label.Cursor = Cursors.Hand;
+        label.Click += (_, _) => toggle.Checked = !toggle.Checked;
+        return toggle;
+    }
+
+    private void AddCardControl(Control c)
+    {
+        _cardChildren.Add(c);
+        _card.Controls.Add(c);
+    }
+
+    private RoundButton MakeButton(string text, Point location, Size size)
+    {
+        return new RoundButton
+        {
+            Text = text,
+            Location = location,
+            Size = size
+        };
+    }
+
+    // ------------------------------------------------------------- actions
 
     private void BrowseFolder()
     {
@@ -327,15 +519,13 @@ public sealed class HotkeySettingsForm : Form
         if (string.IsNullOrWhiteSpace(folder))
             folder = AppSettings.DefaultSaveFolder();
 
-        var selectedTheme = (_themeMode.SelectedItem as ThemeChoice)?.Mode ?? ThemeMode.System;
-
         UpdatedSettings = new AppSettings
         {
             Hotkey = _pendingHotkey.Clone(),
             SaveFolder = folder,
             AutoStart = _autoStart.Checked,
             QuickCopyMode = !_showEditor.Checked,
-            ThemeMode = selectedTheme,
+            ThemeMode = _selectedTheme,
             AutoUpdate = _autoUpdate.Checked
         };
 
@@ -382,12 +572,286 @@ public sealed class HotkeySettingsForm : Form
         _pendingHotkey = next;
         _hotkeyInput.Text = next.DisplayString();
         _status.Text = next.IsValid ? "Bereit zum Speichern." : "Bitte mindestens einen Modifier wählen (Ctrl/Alt/Shift/Win).";
-        _status.ForeColor = next.IsValid ? (ThemeResolver.Resolve(SelectedThemeMode()) == EffectiveTheme.Light ? Color.ForestGreen : Color.LightGreen)
-                                        : Color.Orange;
+        _status.ForeColor = next.IsValid
+            ? (_light ? Color.ForestGreen : Color.FromArgb(48, 209, 88))
+            : Color.Orange;
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
+
+    // ------------------------------------------------------------- controls
+
+    private sealed class RoundedPanel : Panel
+    {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color FillColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color BorderColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color SeparatorColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int Radius { get; set; } = 12;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public List<int> Separators { get; } = new();
+
+        public RoundedPanel()
+        {
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+
+            if (FillColor != Color.Empty)
+            {
+                using var b = new SolidBrush(FillColor);
+                g.FillRoundedRectangleCompat(b, r, Radius);
+            }
+            if (BorderColor != Color.Empty)
+            {
+                using var p = new Pen(BorderColor);
+                g.DrawRoundedRectangleCompat(p, r, Radius);
+            }
+            if (SeparatorColor != Color.Empty)
+            {
+                using var p = new Pen(SeparatorColor);
+                foreach (int y in Separators)
+                    g.DrawLine(p, 20, y, Width - 20, y);
+            }
+
+            base.OnPaint(e);
+        }
+    }
+
+    private sealed class InputField : Panel
+    {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color FillColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color BorderColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color FocusColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int Radius { get; set; } = 8;
+
+        public TextBox Inner { get; }
+
+        public InputField(TextBox inner)
+        {
+            Inner = inner;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+
+            inner.BorderStyle = BorderStyle.None;
+            Controls.Add(inner);
+
+            inner.GotFocus += (_, _) => Invalidate();
+            inner.LostFocus += (_, _) => Invalidate();
+
+            Resize += (_, _) => LayoutInner();
+            LayoutInner();
+        }
+
+        private void LayoutInner()
+        {
+            Inner.Location = new Point(10, Math.Max(0, (Height - Inner.Height) / 2));
+            Inner.Width = Math.Max(10, Width - 20);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+
+            if (FillColor != Color.Empty)
+            {
+                using var b = new SolidBrush(FillColor);
+                g.FillRoundedRectangleCompat(b, r, Radius);
+            }
+
+            Color border = Inner.Focused && FocusColor != Color.Empty ? FocusColor : BorderColor;
+            if (border != Color.Empty)
+            {
+                using var p = new Pen(border, Inner.Focused ? 1.6f : 1f);
+                g.DrawRoundedRectangleCompat(p, r, Radius);
+            }
+
+            base.OnPaint(e);
+        }
+    }
+
+    private sealed class RoundButton : Button
+    {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color FillColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color HoverColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color BorderColor { get; set; } = Color.Empty;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color TextColor { get; set; } = Color.White;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int Radius { get; set; } = 8;
+
+        private bool _hover;
+
+        public RoundButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+
+            Color fill = _hover && HoverColor != Color.Empty ? HoverColor : FillColor;
+            if (fill != Color.Empty)
+            {
+                using var b = new SolidBrush(fill);
+                g.FillRoundedRectangleCompat(b, r, Radius);
+            }
+            if (BorderColor != Color.Empty)
+            {
+                using var p = new Pen(BorderColor);
+                g.DrawRoundedRectangleCompat(p, r, Radius);
+            }
+
+            TextRenderer.DrawText(g, Text, Font, r, TextColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    private sealed class ToggleSwitch : CheckBox
+    {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color OnColor { get; set; } = Color.FromArgb(10, 132, 255);
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color OffColor { get; set; } = Color.FromArgb(99, 99, 102);
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color ThumbColor { get; set; } = Color.White;
+
+        public ToggleSwitch()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+        }
+
+        protected override void OnCheckedChanged(EventArgs e)
+        {
+            base.OnCheckedChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            int trackH = Math.Min(24, Height);
+            int trackW = Math.Min(42, Width);
+            var track = new Rectangle((Width - trackW) / 2, (Height - trackH) / 2, trackW, trackH);
+
+            using (var path = RoundedPath(track, trackH / 2))
+            using (var b = new SolidBrush(Checked ? OnColor : OffColor))
+                g.FillPath(b, path);
+
+            int d = trackH - 4;
+            int tx = Checked ? track.Right - d - 2 : track.Left + 2;
+            using var thumb = new SolidBrush(ThumbColor);
+            g.FillEllipse(thumb, tx, track.Top + 2, d, d);
+        }
+
+        private static GraphicsPath RoundedPath(Rectangle r, int radius)
+        {
+            int d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            var path = new GraphicsPath();
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    private sealed class SegmentedControl : Control
+    {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string[] Items { get; set; } = [];
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int SelectedIndex { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color TrackColor { get; set; } = Color.FromArgb(58, 58, 60);
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color SelectedColor { get; set; } = Color.FromArgb(10, 132, 255);
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color TextColor { get; set; } = Color.White;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color SelectedTextColor { get; set; } = Color.White;
+
+        public event EventHandler? SelectedIndexChanged;
+
+        public SegmentedControl()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            Font = new Font("Segoe UI", 9f);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            using (var b = new SolidBrush(TrackColor))
+                g.FillRoundedRectangleCompat(b, new Rectangle(0, 0, Width - 1, Height - 1), Height / 2);
+
+            if (Items.Length == 0) return;
+            int segW = (Width - 4) / Items.Length;
+            var pill = new Rectangle(2 + SelectedIndex * segW, 2, segW, Height - 4);
+            using (var b = new SolidBrush(SelectedColor))
+                g.FillRoundedRectangleCompat(b, pill, pill.Height / 2);
+
+            for (int i = 0; i < Items.Length; i++)
+            {
+                var r = new Rectangle(2 + i * segW, 2, segW, Height - 4);
+                TextRenderer.DrawText(g, Items[i], Font, r,
+                    i == SelectedIndex ? SelectedTextColor : TextColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (Items.Length == 0) return;
+            int segW = (Width - 4) / Items.Length;
+            int index = Math.Clamp((e.X - 2) / Math.Max(1, segW), 0, Items.Length - 1);
+            if (index == SelectedIndex) return;
+            SelectedIndex = index;
+            Invalidate();
+            SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
 }
 
 internal static class HotkeySettingExtensions
