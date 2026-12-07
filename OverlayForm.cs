@@ -73,6 +73,7 @@ public sealed class OverlayForm : Form
     private TextBox? _textInput;
     private PointF _textInputLocation;
     private bool _ocrBusy;
+    private bool _uploadBusy;
     private System.Windows.Forms.Timer? _caretTimer;
     private bool _caretVisible = true;
     private TextAnnotation? _hoverAnnotation;
@@ -759,6 +760,7 @@ public sealed class OverlayForm : Form
         if (CrispShotPluginRuntime.StudioFrameEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.MarkdownLinkEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.QrTextExtractEnabled) extra += btn + pad;
+        if (CrispShotPluginRuntime.QuickUploadEnabled) extra += btn + pad;
         int totalW = (btn * 5) + (pad * 4) + sep + (swatch * 4 + pad * 3) + sep + (26 * 3 + pad * 2) + sep + (btn * 4) + (pad * 3) + 20 + extra + (extra > 0 ? sep : 0);
         int th = 46;
         var monitor = GetMonitorBoundsLocalForSelection();
@@ -881,7 +883,7 @@ public sealed class OverlayForm : Form
         cx = DrawActionButton(g, cx, y, btn, "📋", "Kopieren (Enter / Strg+C)", ConfirmSelection, _ui.ActionCopyBg);
         cx += pad;
 
-                if (CrispShotPluginRuntime.MacFrameEnabled || CrispShotPluginRuntime.MarkdownLinkEnabled || CrispShotPluginRuntime.QrTextExtractEnabled || CrispShotPluginRuntime.StudioFrameEnabled)
+                if (CrispShotPluginRuntime.MacFrameEnabled || CrispShotPluginRuntime.MarkdownLinkEnabled || CrispShotPluginRuntime.QrTextExtractEnabled || CrispShotPluginRuntime.StudioFrameEnabled || CrispShotPluginRuntime.QuickUploadEnabled)
         {
             cx += 4;
             using var sepPen2 = new Pen(Color.FromArgb(60, 255, 255, 255));
@@ -901,6 +903,11 @@ public sealed class OverlayForm : Form
         if (CrispShotPluginRuntime.MarkdownLinkEnabled)
         {
             cx = DrawActionButton(g, cx, y, btn, "MD", "Markdown-Link kopieren (beim Speichern)", () => { CrispShotPluginRuntime.MarkdownLinkEnabled = !CrispShotPluginRuntime.MarkdownLinkEnabled; Invalidate(); }, Color.FromArgb(60, 80, 200, 160));
+            cx += pad;
+        }
+        if (CrispShotPluginRuntime.QuickUploadEnabled)
+        {
+            cx = DrawActionButton(g, cx, y, btn, "UP", _uploadBusy ? "Upload laeuft..." : "Schnell-Upload & Link teilen", () => _ = RunQuickUploadAsync(), _uploadBusy ? _ui.ActionOcrBusyBg : Color.FromArgb(60, 90, 170, 255));
             cx += pad;
         }
         if (CrispShotPluginRuntime.QrTextExtractEnabled)
@@ -1800,6 +1807,86 @@ public sealed class OverlayForm : Form
             result?.Dispose();
             CloseImmediately();
         }
+    }
+
+    private async Task RunQuickUploadAsync()
+    {
+        if (_uploadBusy || !HasSelection()) return;
+        CloseTextInput();
+        _uploadBusy = true;
+        Invalidate();
+        Bitmap? result = null;
+        Bitmap? framed = null;
+        try
+        {
+            var s = _settings.Upload ?? new UploadSettings();
+            try { UploadService.Validate(s); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    ex.Message + "\n\nBitte in den Einstellungen unter 'Upload konfigurieren...' ein Ziel hinterlegen.",
+                    "CrispShot Upload", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            result = RenderResult();
+            Bitmap toUpload = result;
+            if (CrispShotPluginRuntime.StudioFrameEnabled)
+            {
+                framed = CrispShotPluginRuntime.ApplyStudioFrame(result);
+                toUpload = framed;
+            }
+            else if (CrispShotPluginRuntime.MacFrameEnabled)
+            {
+                framed = CrispShotPluginRuntime.ApplyMacFrame(result);
+                toUpload = framed;
+            }
+
+            using var ms = new MemoryStream();
+            toUpload.Save(ms, ImageFormat.Png);
+            byte[] pngBytes = ms.ToArray();
+            string fileName = $"CrispShot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png";
+
+            _notify?.Invoke("Upload laeuft...");
+            var upload = await UploadService.UploadPngAsync(s, pngBytes, fileName).ConfigureAwait(true);
+            if (!upload.Success)
+            {
+                MessageBox.Show(this, "Upload fehlgeschlagen:\n" + (upload.Error ?? "Unbekannter Fehler"),
+                    "CrispShot Upload", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (s.CopyLinkToClipboard && !string.IsNullOrWhiteSpace(upload.Url))
+            {
+                try { Clipboard.SetDataObject(upload.Url!, copy: true); } catch { try { Clipboard.SetText(upload.Url!); } catch { } }
+            }
+
+            _notify?.Invoke(s.CopyLinkToClipboard
+                ? "Link kopiert: " + ShortUrl(upload.Url)
+                : "Upload erfolgreich: " + ShortUrl(upload.Url));
+            CloseImmediately();
+        }
+        catch (Exception ex)
+        {
+            try { MessageBox.Show(this, "Upload fehlgeschlagen:\n" + ex.Message, "CrispShot Upload", MessageBoxButtons.OK, MessageBoxIcon.Error); } catch { }
+        }
+        finally
+        {
+            framed?.Dispose();
+            result?.Dispose();
+            _uploadBusy = false;
+            if (!IsDisposed)
+            {
+                try { Invalidate(); } catch { }
+            }
+        }
+    }
+
+    private static string ShortUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "";
+        url = url.Trim();
+        return url.Length <= 72 ? url : url[..69] + "...";
     }
 
     private async Task RunOcrAsync()

@@ -41,6 +41,7 @@ public sealed class HotkeySettingsForm : Form
     private readonly ThemedButton _cancelBtn;
     private readonly LinkLabel _updateLink;
     private readonly LinkLabel _uninstallLink;
+    private readonly LinkLabel _uploadLink;
 
     private readonly Panel _header;
     private readonly Panel _closeBtn;
@@ -48,6 +49,7 @@ public sealed class HotkeySettingsForm : Form
 
     private SettingsPalette _palette = SettingsPalette.Dark;
     private HotkeySetting _pendingHotkey;
+    private UploadSettings _pendingUpload;
 
     public AppSettings UpdatedSettings { get; private set; }
     public SettingsRequest RequestedAction { get; private set; } = SettingsRequest.None;
@@ -56,6 +58,7 @@ public sealed class HotkeySettingsForm : Form
     {
         _current = current;
         _pendingHotkey = current.Hotkey.Clone();
+        _pendingUpload = (current.Upload ?? new UploadSettings()).Clone();
         UpdatedSettings = new AppSettings
         {
             Hotkey = current.Hotkey.Clone(),
@@ -63,7 +66,8 @@ public sealed class HotkeySettingsForm : Form
             AutoStart = current.AutoStart,
             QuickCopyMode = current.QuickCopyMode,
             ThemeMode = current.ThemeMode,
-            AutoUpdate = current.AutoUpdate
+            AutoUpdate = current.AutoUpdate,
+            Upload = _pendingUpload.Clone()
         };
         _palette = SettingsPalette.For(ThemeResolver.Resolve(current.ThemeMode));
 
@@ -269,13 +273,17 @@ public sealed class HotkeySettingsForm : Form
 
         _updateLink = MakeFooterLink("Nach Updates suchen");
         _uninstallLink = MakeFooterLink("Deinstallieren");
+        _uploadLink = MakeFooterLink("Upload konfigurieren...");
         _updateLink.AutoSize = true;
         _uninstallLink.AutoSize = true;
+        _uploadLink.AutoSize = true;
         // Position right-aligned in footer row.
         int uninstallWidth = TextRenderer.MeasureText("Deinstallieren", _uninstallLink.Font).Width;
         int updateWidth = TextRenderer.MeasureText("Nach Updates suchen", _updateLink.Font).Width;
+        int uploadWidth = TextRenderer.MeasureText("Upload konfigurieren...", _uploadLink.Font).Width;
         _uninstallLink.Location = new Point(rightEdge - uninstallWidth, 570);
         _updateLink.Location = new Point(_uninstallLink.Left - updateWidth - 18, 570);
+        _uploadLink.Location = new Point(_updateLink.Left - uploadWidth - 18, 570);
         _updateLink.Click += (_, _) =>
         {
             RequestedAction = SettingsRequest.CheckUpdates;
@@ -288,6 +296,7 @@ public sealed class HotkeySettingsForm : Form
             DialogResult = DialogResult.Cancel;
             Close();
         };
+        _uploadLink.Click += (_, _) => OpenUploadSettings();
 
         AcceptButton = _saveBtn;
         CancelButton = _cancelBtn;
@@ -303,7 +312,7 @@ public sealed class HotkeySettingsForm : Form
             _autoUpdateToggle, autoUpdateLabel,
             sep3,
             appearanceSection, themeLabel, _themeSegments,
-            _status, _saveBtn, _cancelBtn, footerSeparator, version, _updateLink, _uninstallLink
+            _status, _saveBtn, _cancelBtn, footerSeparator, version, _uploadLink, _updateLink, _uninstallLink
         ]);
 
         ApplyTheme(_palette);
@@ -595,6 +604,16 @@ public sealed class HotkeySettingsForm : Form
         }
     }
 
+    private void OpenUploadSettings()
+    {
+        using var dlg = new UploadSettingsForm(_pendingUpload, ThemeResolver.Resolve(IndexToThemeMode(_themeSegments.SelectedIndex)));
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            _pendingUpload = dlg.Result.Clone();
+            SetStatus("Upload-Ziel aktualisiert. Mit Speichern uebernehmen.", accent: true);
+        }
+    }
+
     private void SaveSettings()
     {
         if (!_pendingHotkey.IsValid)
@@ -614,7 +633,8 @@ public sealed class HotkeySettingsForm : Form
             AutoStart = _autostartToggle.IsOn,
             QuickCopyMode = !_editorToggle.IsOn,
             ThemeMode = IndexToThemeMode(_themeSegments.SelectedIndex),
-            AutoUpdate = _autoUpdateToggle.IsOn
+            AutoUpdate = _autoUpdateToggle.IsOn,
+            Upload = _pendingUpload.Clone()
         };
 
         DialogResult = DialogResult.OK;
@@ -1188,3 +1208,4 @@ internal static class HotkeySettingExtensions
         Key = s.Key
     };
 }
+

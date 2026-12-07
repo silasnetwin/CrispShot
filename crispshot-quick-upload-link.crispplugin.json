@@ -1,0 +1,11 @@
+{
+  "id": "crispshot-quick-upload-link",
+  "name": "Schnell-Upload & Link teilen",
+  "targetApp": "CrispShot",
+  "version": "1.0.0",
+  "author": "silasnetwin",
+  "category": "Sharing",
+  "entryType": "ui-button",
+  "triggerPrefix": "",
+  "description": "Lädt den aktuellen Screenshot auf ein konfigurierbares Ziel hoch (Webhook, Nextcloud, S3-kompatibel) und kopiert den Link in die Zwischenablage. Optional mit lokalem Upload-Verlauf."
+}

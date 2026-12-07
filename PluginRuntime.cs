@@ -30,6 +30,7 @@ internal static class CrispShotPluginRuntime
     public static bool QrTextExtractEnabled;
     public static bool StudioFrameEnabled;
     public static bool PrivacyBlurEnabled;
+    public static bool QuickUploadEnabled;
 
     public static void Start()
     {
@@ -115,6 +116,8 @@ internal static class CrispShotPluginRuntime
         bool studioPlugin = snap.Any(p => p.Id.Equals("crispshot-studio-frame-blur", StringComparison.OrdinalIgnoreCase));
         StudioFrameEnabled = studioPlugin;
         PrivacyBlurEnabled = studioPlugin;
+
+        QuickUploadEnabled = snap.Any(p => p.Id.Equals("crispshot-quick-upload-link", StringComparison.OrdinalIgnoreCase));
     }
 
     public static List<CrispShotPlugin> Snapshot() { lock (_gate) return _plugins.ToList(); }
