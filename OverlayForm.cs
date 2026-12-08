@@ -1080,7 +1080,18 @@ public sealed class OverlayForm : Form
 
         menu.Closed += (_, _) =>
         {
-            try { if (!menu.IsDisposed) menu.Dispose(); } catch { }
+            // Dispose must not run synchronously inside WinForms' internal click/close handling.
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    try { if (!menu.IsDisposed) menu.Dispose(); } catch { }
+                }));
+            }
+            catch
+            {
+                try { if (!menu.IsDisposed) menu.Dispose(); } catch { }
+            }
         };
         var location = PointToClient(Cursor.Position);
         BeginInvoke(new Action(() =>
