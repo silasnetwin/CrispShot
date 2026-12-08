@@ -887,64 +887,20 @@ public sealed class OverlayForm : Form
         cx = DrawActionButton(g, cx, y, btn, "📋", "Kopieren (Enter / Strg+C)", ConfirmSelection, _ui.ActionCopyBg);
         cx += pad;
 
-                if (CrispShotPluginRuntime.MacFrameEnabled || CrispShotPluginRuntime.MarkdownLinkEnabled || CrispShotPluginRuntime.QrTextExtractEnabled || CrispShotPluginRuntime.StudioFrameEnabled || CrispShotPluginRuntime.QuickUploadEnabled || dynamicPlugins.Count > 0)
+                var pluginEntries = BuildPluginMenuEntries(dynamicPlugins);
+        if (pluginEntries.Count > 0)
         {
             cx += 4;
             using var sepPen2 = new Pen(Color.FromArgb(60, 255, 255, 255));
             g.DrawLine(sepPen2, cx, y + 4, cx, y + btn - 4);
             cx += 8;
-        }
-        if (CrispShotPluginRuntime.MacFrameEnabled)
-        {
-            cx = DrawActionButton(g, cx, y, btn, "M", "macOS Frame aktiv (Plugin)", () => { CrispShotPluginRuntime.MacFrameEnabled = !CrispShotPluginRuntime.MacFrameEnabled; Invalidate(); }, Color.FromArgb(255, 29, 29, 31));
-            cx += pad;
-        }
-        if (CrispShotPluginRuntime.StudioFrameEnabled)
-        {
-            cx = DrawActionButton(g, cx, y, btn, "S", "Studio Frame aktiv (Plugin)", () => { /* always on when plugin active */ }, Color.FromArgb(255, 29, 29, 31));
-            cx += pad;
-        }
-        if (CrispShotPluginRuntime.MarkdownLinkEnabled)
-        {
-            cx = DrawActionButton(g, cx, y, btn, "MD", "Markdown-Link kopieren (beim Speichern)", () => { CrispShotPluginRuntime.MarkdownLinkEnabled = !CrispShotPluginRuntime.MarkdownLinkEnabled; Invalidate(); }, Color.FromArgb(255, 29, 29, 31));
-            cx += pad;
-        }
-        if (CrispShotPluginRuntime.QuickUploadEnabled)
-        {
-            cx = DrawActionButton(g, cx, y, btn, "UP", _uploadBusy ? "Upload laeuft..." : "Schnell-Upload & Link teilen", () => _ = RunQuickUploadAsync(), _uploadBusy ? _ui.ActionOcrBusyBg : Color.FromArgb(255, 29, 29, 31));
-            cx += pad;
-        }
-        if (CrispShotPluginRuntime.QrTextExtractEnabled)
-        {
-            cx = DrawActionButton(g, cx, y, btn, "QR", "QR/Text aus Screenshot extrahieren", () => { if (!HasSelection()) return; using var bmp = RenderResult(); CrispShotPluginRuntime.TryExtractQrOrText(bmp); }, Color.FromArgb(255, 29, 29, 31));
-            cx += pad;
-        }
 
-        if (dynamicPlugins.Count > 0)
-        {
-            int directCount = Math.Min(dynamicPlugins.Count, 3);
-            for (int i = 0; i < directCount; i++)
-            {
-                var plugin = dynamicPlugins[i];
-                string icon = DynamicPluginIcon(plugin);
-                string tooltip = _pluginBusy
-                    ? $"Plugin '{plugin.Name}' läuft..."
-                    : $"{plugin.Name} ({plugin.Action.KindLabel})";
-                cx = DrawActionButton(g, cx, y, btn, icon, tooltip,
-                    () => _ = RunDynamicPluginAsync(plugin),
-                    _pluginBusy ? _ui.ActionOcrBusyBg : DynamicPluginColor(plugin.Id));
-                cx += pad;
-            }
-
-            if (dynamicPlugins.Count > directCount)
-            {
-                string tooltip = _pluginBusy
-                    ? "Dynamische Plugins laufen..."
-                    : $"Weitere dynamische Plugins ({dynamicPlugins.Count - directCount})";
-                cx = DrawActionButton(g, cx, y, btn, "PL", tooltip,
-                    () => { if (!_pluginBusy) ShowDynamicPluginMenu(dynamicPlugins); },
-                    _pluginBusy ? _ui.ActionOcrBusyBg : Color.FromArgb(255, 29, 29, 31));
-            }
+            string label = pluginEntries.Count == 1 ? "Plugins" : $"Plugins ({pluginEntries.Count})";
+            string tip = _pluginBusy ? "Plugin läuft..." : "Plugins anzeigen und ausführen";
+            cx = DrawActionButtonWide(g, cx, y, 96, btn, label, tip,
+                () => { if (!_pluginBusy) ShowPluginMenu(pluginEntries); },
+                _pluginBusy ? _ui.ActionOcrBusyBg : (_ui.Kind == EffectiveTheme.Light ? Color.FromArgb(255, 242, 242, 247) : Color.FromArgb(255, 42, 42, 47)));
+            cx += pad;
         }
 
         DrawHoverTooltip(g);
@@ -1017,6 +973,24 @@ public sealed class OverlayForm : Form
         return x + size;
     }
 
+    private int DrawActionButtonWide(Graphics g, int x, int y, int width, int height, string label, string tooltip, Action action, Color bgColor)
+    {
+        var r = new Rectangle(x, y, width, height);
+        bool hover = _hoverEditorHit != null && _hoverEditorHit.Rect == r;
+        Color bg = hover ? ControlPaint.Light(bgColor, _ui.Kind == EffectiveTheme.Light ? 0.08f : 0.18f) : bgColor;
+        using (var b = new SolidBrush(bg))
+            g.FillRoundedRectangleCompat(b, r, 8);
+        using (var border = new Pen(_ui.PanelBorder, 1f))
+            g.DrawRoundedRectangleCompat(border, r, 8);
+        using var font = new Font("Segoe UI", 9f, FontStyle.Bold);
+        Color fgColor = ColorLuma(bg) > 160 ? Color.FromArgb(35, 35, 35) : Color.FromArgb(245, 245, 247);
+        using var fg = new SolidBrush(fgColor);
+        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(label, font, fg, r, sf);
+        _editorHits.Add(new EditorHitRegion(r, action, tooltip));
+        return x + width;
+    }
+
     private static string DynamicPluginIcon(DynamicPlugin plugin)
     {
         var letters = new string(plugin.Name.Where(char.IsLetterOrDigit).ToArray());
@@ -1031,6 +1005,8 @@ public sealed class OverlayForm : Form
         return Color.FromArgb(255, 29, 29, 31); // #1D1D1F
     }
 
+    private sealed record PluginMenuEntry(string Id, string Label, Action Action);
+
     private static List<DynamicPlugin> DeduplicatePlugins(List<DynamicPlugin> plugins)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1044,19 +1020,50 @@ public sealed class OverlayForm : Form
         return list;
     }
 
-    private void ShowDynamicPluginMenu(List<DynamicPlugin> plugins)
+    private List<PluginMenuEntry> BuildPluginMenuEntries(List<DynamicPlugin> dynamicPlugins)
     {
-        var unique = DeduplicatePlugins(plugins);
-        if (unique.Count == 0) return;
+        var entries = new List<PluginMenuEntry>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string id, string label, Action action)
+        {
+            if (seen.Add(id)) entries.Add(new PluginMenuEntry(id, label, action));
+        }
+
+        // Built-in plugin actions (full names)
+        if (CrispShotPluginRuntime.MacFrameEnabled)
+            Add("builtin:mac-frame", "macOS Fensterrahmen (umschalten)", () => { CrispShotPluginRuntime.MacFrameEnabled = !CrispShotPluginRuntime.MacFrameEnabled; Invalidate(); });
+        if (CrispShotPluginRuntime.StudioFrameEnabled)
+            Add("builtin:studio-frame", "Studio Frame aktiv", () => { /* always on when plugin active */ });
+        if (CrispShotPluginRuntime.MarkdownLinkEnabled)
+            Add("builtin:markdown-link", "Markdown-Link kopieren (beim Speichern)", () => { CrispShotPluginRuntime.MarkdownLinkEnabled = !CrispShotPluginRuntime.MarkdownLinkEnabled; Invalidate(); });
+        if (CrispShotPluginRuntime.QuickUploadEnabled)
+            Add("builtin:quick-upload", _uploadBusy ? "Schnell-Upload läuft..." : "Schnell-Upload & Link teilen", () => _ = RunQuickUploadAsync());
+        if (CrispShotPluginRuntime.QrTextExtractEnabled)
+            Add("builtin:qr-text", "QR & Text erkennen", () => { if (!HasSelection()) return; using var bmp = RenderResult(); CrispShotPluginRuntime.TryExtractQrOrText(bmp); });
+
+        foreach (var plugin in DeduplicatePlugins(dynamicPlugins))
+        {
+            var target = plugin;
+            var name = string.IsNullOrWhiteSpace(plugin.Name) ? (plugin.Id ?? "Plugin") : plugin.Name;
+            Add("dyn:" + (plugin.Id ?? name), name, () => _ = RunDynamicPluginAsync(target));
+        }
+
+        return entries;
+    }
+
+    private void ShowPluginMenu(List<PluginMenuEntry> entries)
+    {
+        if (entries.Count == 0) return;
 
         var menu = new ContextMenuStrip { ShowImageMargin = false };
-        foreach (var plugin in unique)
+        foreach (var entry in entries)
         {
-            var item = new ToolStripMenuItem($"{plugin.Name}  ·  {plugin.Action.KindLabel}")
+            var item = new ToolStripMenuItem(entry.Label)
             {
                 Enabled = !_pluginBusy
             };
-            var target = plugin;
+            var action = entry.Action;
             item.Click += (_, _) =>
             {
                 // Defer so the ContextMenuStrip can finish its click/close lifecycle before plugin work
@@ -1065,7 +1072,7 @@ public sealed class OverlayForm : Form
                 BeginInvoke(new Action(() =>
                 {
                     if (IsDisposed || Disposing) return;
-                    _ = RunDynamicPluginAsync(target);
+                    try { action(); } catch (Exception ex) { _notify?.Invoke("Plugin-Fehler: " + ex.Message); }
                 }));
             };
             menu.Items.Add(item);
