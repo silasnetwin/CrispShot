@@ -897,7 +897,8 @@ public sealed class OverlayForm : Form
 
             string label = pluginEntries.Count == 1 ? "Plugins" : $"Plugins ({pluginEntries.Count})";
             string tip = _pluginBusy ? "Plugin läuft..." : "Plugins anzeigen und ausführen";
-            cx = DrawActionButtonWide(g, cx, y, 96, btn, label, tip,
+            int btnW = Math.Max(84, TextRenderer.MeasureText(label, new Font("Segoe UI", 9f, FontStyle.Bold), new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + 28);
+            cx = DrawActionButtonWide(g, cx, y, btnW, btn, label, tip,
                 () => { if (!_pluginBusy) ShowPluginMenu(pluginEntries); },
                 _pluginBusy ? _ui.ActionOcrBusyBg : (_ui.Kind == EffectiveTheme.Light ? Color.FromArgb(255, 242, 242, 247) : Color.FromArgb(255, 42, 42, 47)));
             cx += pad;
@@ -1007,6 +1008,26 @@ public sealed class OverlayForm : Form
 
     private sealed record PluginMenuEntry(string Id, string Label, Action Action);
 
+    private sealed class PluginMenuColorTable : ProfessionalColorTable
+    {
+        private readonly bool _light;
+        public PluginMenuColorTable(bool light) { _light = light; UseSystemColors = false; }
+
+        public override Color MenuBorder => _light ? Color.FromArgb(229, 229, 234) : Color.FromArgb(42, 42, 47); // #E5E5EA / #2A2A2F
+        public override Color MenuItemBorder => Color.Transparent;
+        public override Color MenuItemSelected => _light ? Color.FromArgb(242, 242, 247) : Color.FromArgb(52, 52, 58);
+        public override Color MenuItemSelectedGradientBegin => MenuItemSelected;
+        public override Color MenuItemSelectedGradientEnd => MenuItemSelected;
+        public override Color MenuItemPressedGradientBegin => MenuItemSelected;
+        public override Color MenuItemPressedGradientEnd => MenuItemSelected;
+        public override Color ToolStripDropDownBackground => _light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(22, 22, 24);
+        public override Color ImageMarginGradientBegin => ToolStripDropDownBackground;
+        public override Color ImageMarginGradientMiddle => ToolStripDropDownBackground;
+        public override Color ImageMarginGradientEnd => ToolStripDropDownBackground;
+        public override Color SeparatorDark => _light ? Color.FromArgb(229, 229, 234) : Color.FromArgb(58, 58, 62);
+        public override Color SeparatorLight => SeparatorDark;
+    }
+
     private static List<DynamicPlugin> DeduplicatePlugins(List<DynamicPlugin> plugins)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1024,22 +1045,28 @@ public sealed class OverlayForm : Form
     {
         var entries = new List<PluginMenuEntry>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dynIds = new HashSet<string>(dynamicPlugins.Select(p => p.Id ?? string.Empty), StringComparer.OrdinalIgnoreCase);
 
         void Add(string id, string label, Action action)
         {
             if (seen.Add(id)) entries.Add(new PluginMenuEntry(id, label, action));
         }
 
-        // Built-in plugin actions (full names)
-        if (CrispShotPluginRuntime.MacFrameEnabled)
+        // Built-in plugin actions (only when no equivalent dynamic marketplace plugin is active)
+        bool hasDynMac = dynIds.Contains("crispshot-macos-frame");
+        bool hasDynStudio = dynIds.Contains("crispshot-studio-frame-blur");
+        bool hasDynMarkdown = dynIds.Contains("crispshot-markdown-link");
+        bool hasDynQr = dynIds.Contains("crispshot-qr-text-extract");
+
+        if (CrispShotPluginRuntime.MacFrameEnabled && !hasDynMac)
             Add("builtin:mac-frame", "macOS Fensterrahmen (umschalten)", () => { CrispShotPluginRuntime.MacFrameEnabled = !CrispShotPluginRuntime.MacFrameEnabled; Invalidate(); });
-        if (CrispShotPluginRuntime.StudioFrameEnabled)
+        if (CrispShotPluginRuntime.StudioFrameEnabled && !hasDynStudio)
             Add("builtin:studio-frame", "Studio Frame aktiv", () => { /* always on when plugin active */ });
-        if (CrispShotPluginRuntime.MarkdownLinkEnabled)
+        if (CrispShotPluginRuntime.MarkdownLinkEnabled && !hasDynMarkdown)
             Add("builtin:markdown-link", "Markdown-Link kopieren (beim Speichern)", () => { CrispShotPluginRuntime.MarkdownLinkEnabled = !CrispShotPluginRuntime.MarkdownLinkEnabled; Invalidate(); });
         if (CrispShotPluginRuntime.QuickUploadEnabled)
             Add("builtin:quick-upload", _uploadBusy ? "Schnell-Upload läuft..." : "Schnell-Upload & Link teilen", () => _ = RunQuickUploadAsync());
-        if (CrispShotPluginRuntime.QrTextExtractEnabled)
+        if (CrispShotPluginRuntime.QrTextExtractEnabled && !hasDynQr)
             Add("builtin:qr-text", "QR & Text erkennen", () => { if (!HasSelection()) return; using var bmp = RenderResult(); CrispShotPluginRuntime.TryExtractQrOrText(bmp); });
 
         foreach (var plugin in DeduplicatePlugins(dynamicPlugins))
@@ -1056,12 +1083,24 @@ public sealed class OverlayForm : Form
     {
         if (entries.Count == 0) return;
 
-        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        var light = _ui.Kind == EffectiveTheme.Light;
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            ShowCheckMargin = false,
+            Padding = new Padding(4),
+            BackColor = light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(255, 22, 22, 24),
+            ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(245, 245, 247),
+            Renderer = new ToolStripProfessionalRenderer(new PluginMenuColorTable(light))
+        };
         foreach (var entry in entries)
         {
-            var item = new ToolStripMenuItem(entry.Label)
+            var item = new ToolStripMenuItem(entry.Label.Replace("&", "&&"))
             {
-                Enabled = !_pluginBusy
+                Enabled = !_pluginBusy,
+                ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(245, 245, 247),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+                Padding = new Padding(6, 2, 6, 2)
             };
             var action = entry.Action;
             item.Click += (_, _) =>
