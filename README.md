@@ -27,10 +27,10 @@
 
 CrispShot is designed for people who take screenshots often and want the process to feel immediate:
 
-- **No heavy editor** - capture, mark up, and export in one flow
-- **Always ready** - lives in the tray with a global hotkey
-- **Local-first** - screenshots and OCR stay on your machine
-- **Simple by default** - quick copy mode for one-step captures, editor mode when you need tools
+- **No heavy editor** — capture, mark up, and export in one flow
+- **Always ready** — lives in the tray with a global hotkey
+- **Local-first** — screenshots and OCR stay on your machine
+- **Simple by default** — quick copy mode for one-step captures, editor mode when you need tools
 
 ## Features
 
@@ -60,59 +60,35 @@ CrispShot is designed for people who take screenshots often and want the process
 - **Optional autostart** with Windows
 
 ### Plugins
-CrispShot watches `%AppData%\CrispSuite\active-plugins.json` and loads every entry with `targetApp: "CrispShot"` and `enabled: true` (built-in plugins such as macOS Frame stay available as before). Entries whose `scriptOrPayload` is a JSON action appear in the editor toolbar and run without recompiling CrispShot.
 
-Supported actions:
+CrispShot watches `%AppData%\CrispSuite\active-plugins.json` and loads entries with `targetApp: "CrispShot"` and `enabled: true`.
 
-| Action | Behaviour |
+Supported actions include:
+
+| Action | Behavior |
 |---|---|
-| `powershell` | Saves the screenshot as a temporary PNG and runs a `.ps1` from `%AppData%\CrispSuite\plugins\<id>\`. The PNG path is passed as `{imagePath}`. A path to a new image on stdout is loaded into the editor; other text is copied to the clipboard. |
-| `process` | Runs a CLI tool and passes `{imagePath}`. Same stdout handling as `powershell`. |
-| `openUrl` | Opens a URL (tokens allowed, for example a file URL with `{imagePath}`). |
-| `copyText` | Copies configured text to the clipboard. |
+| `powershell` | Saves the screenshot as a temporary PNG and runs a `.ps1` script from the plugin folder (image path passed as `{imagePath}`) |
+| `process` | Runs a CLI tool and passes `{imagePath}` |
+| `openUrl` | Opens a URL (tokens allowed, e.g. `{imagePath}`) |
+| `copyText` | Copies configured text to the clipboard |
 
-Placeholders available in scripts, arguments, URLs and text: `{imagePath}`, `{imageFileName}`, `{imageName}`, `{pluginDir}`, `{date}`.
-
-Example entry:
-
-```json
-{
-  "id": "my-filter",
-  "name": "My Filter",
-  "targetApp": "CrispShot",
-  "version": "1.0.0",
-  "entryType": "command",
-  "scriptOrPayload": "{\"action\":\"powershell\",\"scriptFile\":\"filter.ps1\"}",
-  "enabled": true
-}
-```
-
-The matching `%AppData%\CrispSuite\plugins\my-filter\filter.ps1` receives the image path as its first argument:
-
-```powershell
-param([string]$imagePath)
-# ... process $imagePath and save $out ...
-Write-Output $out   # load new image into the editor
-# or: Write-Output "text to copy"
-```
-
-Up to three dynamic plugins are shown directly in the editor toolbar; additional plugins are available from the **PL** button next to them. The watcher uses a 250 ms debounce and is completely idle when the manifest does not change.
+Available placeholders: `{imagePath}`, `{imageFileName}`, `{imageName}`, `{pluginDir}`, `{date}`
 
 ### Windows Integration
 - Native **WinForms** app
-- **Per-monitor DPI awareness** (crisp on high-DPI setups)
+- **Per-monitor DPI awareness**
 - **System tray** menu for quick access
-- **Light & dark mode** (`System` / `Light` / `Dark`) with an Apple-inspired light appearance
-- **Built-in auto-updater** (checks GitHub releases and can install the latest version)
-- Settings stored locally in `%AppData%\CrispShot\settings.json`
+- **Light & dark mode** (`System` / `Light` / `Dark`)
+- **Built-in auto-updater** (GitHub releases)
+- Local settings stored in `%AppData%\CrispShot\settings.json`
 
 ## Workflow
 
-1. Press your global hotkey (or click the tray icon).
-2. Select the area you want to capture.
-3. Optionally annotate (draw, add text, pixelate, undo).
-4. Copy, save, or run OCR.
-5. CrispShot closes the overlay and gets out of your way.
+1. Press your global hotkey (or click the tray icon)
+2. Select the area you want to capture
+3. Optionally annotate (draw, add text, pixelate, undo)
+4. Copy, save, or run OCR
+5. CrispShot closes the overlay and gets out of your way
 
 ## Keyboard & Mouse
 
@@ -120,9 +96,8 @@ Up to three dynamic plugins are shown directly in the editor toolbar; additional
 |---|---|
 | Open capture overlay | Global hotkey (default: `Ctrl + Shift + S`) |
 | Capture from tray | Left-click or double-click the tray icon |
-| Open settings | Tray icon -> *Einstellungen...* |
-| Uninstall | Tray icon -> *Deinstallieren...* (optionally removes app data/autostart) |
-| Open screenshots folder | Tray icon -> *Screenshot-Ordner öffnen* |
+| Open settings | Tray icon → *Settings...* |
+| Open screenshots folder | Tray icon → *Open screenshots folder* |
 | Select area | Click and drag |
 | Adjust selection | Drag selection handles |
 | Copy screenshot | `Ctrl + C`, `Enter`, or toolbar **Copy** |
@@ -133,15 +108,15 @@ Up to three dynamic plugins are shown directly in the editor toolbar; additional
 
 > **Tip:** If you mostly take quick snippets, enable **Quick Copy Mode** in settings to skip the editor toolbar and copy the selection immediately.
 
-## Install
+## Installation
 
-### Option 1 - Download (recommended)
+### Option 1 — Download (recommended)
 
-1. Download the latest `CrispShot.exe` from the [Releases](../../releases) page.
-2. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`).
-3. Launch it - CrispShot will appear in the system tray.
+1. Download the latest `CrispShot.exe` from the [Releases](https://github.com/silasnetwin/CrispShot/releases) page
+2. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`)
+3. Launch it — CrispShot will appear in the system tray
 
-CrispShot checks for updates automatically (can be disabled in settings). You can also use the tray menu -> *Nach Updates suchen...*.
+CrispShot can check for updates automatically (configurable in settings). You can also trigger update checks from the tray menu.
 
 ### Option 2 — Build from source
 
@@ -181,20 +156,13 @@ Settings are stored at:
 %AppData%\CrispShot\settings.json
 ```
 
-You can configure:
-
-- **Hotkey** - custom modifier + key combination
-- **Save folder** - default: `Pictures\Screenshots`
-- **Editor toolbar** - show annotation tools after selection, or use quick-copy mode
-- **Autostart** - launch CrispShot with Windows
-- **Appearance** - `System`, `Light`, or `Dark` (System follows the Windows app theme automatically)
-- **Auto-update** - automatically check for new GitHub releases on startup (can be disabled)
-
-> CrispShot also attempts to migrate legacy settings from the old `WinShiftSClone` settings location on first launch (when available).
-
-## Uninstall
-
-Use the tray menu -> *Deinstallieren...*. CrispShot asks whether to remove app data (`%AppData%\CrispShot`, settings) and removes the autostart entry. Your screenshots folder is not deleted. Delete `CrispShot.exe` manually afterwards.
+Configurable options include:
+- **Hotkey** (custom modifier + key)
+- **Save folder** (default: `Pictures\Screenshots`)
+- **Editor toolbar** / Quick Copy Mode
+- **Autostart** with Windows
+- **Appearance** (`System`, `Light`, `Dark`)
+- **Auto-update** checks
 
 ## Project Structure
 
@@ -202,7 +170,7 @@ Use the tray menu -> *Deinstallieren...*. CrispShot asks whether to remove app d
 CrispShot/
 ├── Program.cs             # App entry point, tray lifecycle, hotkey wiring
 ├── OverlayForm.cs         # Overlay UI, selection, annotations, OCR/export
-├── PluginRuntime.cs       # Built-in flags + dynamic file-based plugin host
+├── PluginRuntime.cs       # Built-in and dynamic file-based plugin host
 ├── HotkeyManager.cs       # Global hotkey registration (Win32)
 ├── HotkeySettingsForm.cs  # Settings dialog
 ├── Settings.cs            # JSON settings, autostart, migration
@@ -216,11 +184,11 @@ For implementation details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Privacy
 
-- OCR is performed locally using `Windows.Media.Ocr`.
-- Screenshots are processed on your machine.
-- No telemetry.
-- No cloud uploads.
+- OCR is performed locally using `Windows.Media.Ocr`
+- Screenshots are processed on your machine
+- No telemetry
+- No cloud uploads
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+[MIT](LICENSE)
