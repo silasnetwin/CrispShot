@@ -841,9 +841,10 @@ internal sealed class RoundedField : Panel
     {
         var g = e.Graphics;
 
-        // Fill the full wrapper rect with the form/background color first so rounded corners
+        // Fill the full wrapper rect with the effective background first so rounded corners
         // never leave black artifacts (no Control.Region clipping).
         Color bgColor = Parent?.BackColor ?? _palette.Bg;
+        if (bgColor.A < 255) bgColor = _palette.Bg;
         g.SmoothingMode = SmoothingMode.Default;
         using (var bg = new SolidBrush(bgColor))
             g.FillRectangle(bg, ClientRectangle);

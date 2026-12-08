@@ -147,16 +147,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // Register default/saved hotkey on startup
         if (!_hotkeys.Register(_settings.Hotkey, out var error))
         {
-            _tray.ShowBalloonTip(5000, "CrispShot - Hotkey nicht verf├╝gbar",
-                error + "\n\nDie App l├ñuft weiter im Tray. ├£ber \"Einstellungen...\" k├╢nnen Sie eine andere Kombination w├ñhlen.",
+            _tray.ShowBalloonTip(5000, "CrispShot - Hotkey nicht verfügbar",
+                error + "\n\nDie App läuft weiter im Tray. Über \"Einstellungen...\" können Sie eine andere Kombination wählen.",
                 ToolTipIcon.Warning);
-            MessageBox.Show(error + "\n\nDie App l├ñuft weiter im System-Tray. Sie k├╢nnen ├╝ber das Tray-Men├╝ eine andere Kombination festlegen.",
-                "CrispShot - Hotkey nicht verf├╝gbar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(error + "\n\nDie App läuft weiter im System-Tray. Sie können über das Tray-Menü eine andere Kombination festlegen.",
+                "CrispShot - Hotkey nicht verfügbar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         else
         {
             _tray.ShowBalloonTip(2500, "CrispShot",
-                $"Bereit. Hotkey: {_settings.Hotkey.DisplayString()} (per Tray ├ñnderbar).",
+                $"Bereit. Hotkey: {_settings.Hotkey.DisplayString()} (per Tray änderbar).",
                 ToolTipIcon.Info);
         }
 
@@ -182,11 +182,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         CrispShotPluginRuntime.Reload();
         string hotkey = $"\t{_settings.Hotkey.DisplayString()}";
-        var macLabel = (CrispShotPluginRuntime.MacFrameEnabled ? "Γ£ô " : "") + "macOS Frame (Plugin)";
-        var mdLabel = (CrispShotPluginRuntime.MarkdownLinkEnabled ? "Γ£ô " : "") + "Markdown-Link Export (Plugin)";
+        var macLabel = (CrispShotPluginRuntime.MacFrameEnabled ? "✓ " : "") + "macOS Frame (Plugin)";
+        var mdLabel = (CrispShotPluginRuntime.MarkdownLinkEnabled ? "✓ " : "") + "Markdown-Link Export (Plugin)";
         var selected = NativeTrayMenu.Show(_menuOwner.Handle,
             new NativeTrayMenu.MenuItem(CMD_CAPTURE, $"Screenshot aufnehmen{hotkey}"),
-            new NativeTrayMenu.MenuItem(CMD_FOLDER, "Screenshot-Ordner ├╢ffnen"),
+            new NativeTrayMenu.MenuItem(CMD_FOLDER, "Screenshot-Ordner öffnen"),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_MAC_FRAME, macLabel),
             new NativeTrayMenu.MenuItem(CMD_MARKDOWN, mdLabel),
@@ -204,7 +204,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             case CMD_FOLDER: OpenSaveFolder(); break;
             case CMD_MAC_FRAME:
                 CrispShotPluginRuntime.MacFrameEnabled = !CrispShotPluginRuntime.MacFrameEnabled;
-                _tray.ShowBalloonTip(1500, "CrispShot", CrispShotPluginRuntime.MacFrameEnabled ? "macOS Frame aktiviert (f├╝r diese Sitzung)." : "macOS Frame deaktiviert.", ToolTipIcon.Info);
+                _tray.ShowBalloonTip(1500, "CrispShot", CrispShotPluginRuntime.MacFrameEnabled ? "macOS Frame aktiviert (für diese Sitzung)." : "macOS Frame deaktiviert.", ToolTipIcon.Info);
                 break;
             case CMD_MARKDOWN:
                 CrispShotPluginRuntime.MarkdownLinkEnabled = !CrispShotPluginRuntime.MarkdownLinkEnabled;
@@ -304,7 +304,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 {
                     if (!_hotkeys.Register(_settings.Hotkey, out _))
                     {
-                        _tray.ShowBalloonTip(4000, "CrispShot", "Kein Hotkey aktiv. Bitte ├╝ber das Tray-Men├╝ einen neuen Hotkey festlegen.", ToolTipIcon.Warning);
+                        _tray.ShowBalloonTip(4000, "CrispShot", "Kein Hotkey aktiv. Bitte über das Tray-Menü einen neuen Hotkey festlegen.", ToolTipIcon.Warning);
                     }
                 }
                 return;
@@ -368,7 +368,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Ordner konnte nicht ge├╢ffnet werden:\n" + ex.Message,
+            MessageBox.Show("Ordner konnte nicht geöffnet werden:\n" + ex.Message,
                 "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -395,11 +395,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 return;
             }
 
-            var prompt = $"Eine neue CrispShot-Version ist verf├╝gbar: {update.Tag} (aktuell: v{UpdateManager.CurrentTag()}).\n\n" +
+            var prompt = $"Eine neue CrispShot-Version ist verfügbar: {update.Tag} (aktuell: v{UpdateManager.CurrentTag()}).\n\n" +
                          "Jetzt herunterladen und installieren?\n\n" +
-                         "Ja = Update jetzt installieren\nNein = Release-Seite ├╢ffnen\nAbbrechen = Sp├ñter";
+                         "Ja = Update jetzt installieren\nNein = Release-Seite öffnen\nAbbrechen = Später";
 
-            DialogResult choice = ShowPrompt(prompt, "Update verf├╝gbar", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+            DialogResult choice = ShowPrompt(prompt, "Update verfügbar", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
             if (choice == DialogResult.Cancel) return;
 
             if (choice == DialogResult.No)
@@ -419,7 +419,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             if (apply != DialogResult.Yes)
             {
-                ShowMessage("CrispShot", "Update wurde heruntergeladen, aber noch nicht installiert. Sie k├╢nnen es sp├ñter erneut ├╝ber das Tray-Men├╝ installieren.", MessageBoxIcon.Information);
+                ShowMessage("CrispShot", "Update wurde heruntergeladen, aber noch nicht installiert. Sie können es später erneut über das Tray-Menü installieren.", MessageBoxIcon.Information);
                 return;
             }
 
@@ -429,7 +429,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Exception ex)
         {
             if (userInitiated)
-                ShowMessage("CrispShot - Update fehlgeschlagen", "Update konnte nicht gepr├╝ft/installiert werden:\n" + ex.Message, MessageBoxIcon.Warning);
+                ShowMessage("CrispShot - Update fehlgeschlagen", "Update konnte nicht geprüft/installiert werden:\n" + ex.Message, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -473,9 +473,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void UninstallApp()
     {
         var confirm = MessageBox.Show(
-            "M├╢chten Sie CrispShot von diesem PC entfernen?\n\n" +
+            "Möchten Sie CrispShot von diesem PC entfernen?\n\n" +
             "Dabei wird der Autostart-Eintrag (falls aktiv) entfernt. " +
-            "Die Programmdatei (CrispShot.exe) muss anschlie├ƒend manuell gel├╢scht werden.",
+            "Die Programmdatei (CrispShot.exe) muss anschließend manuell gelöscht werden.",
             "CrispShot deinstallieren",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question,
@@ -485,10 +485,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
             return;
 
         var removeData = MessageBox.Show(
-            "Sollen auch alle App-Daten von CrispShot automatisch gel├╢scht werden?\n\n" +
-            $"Dazu geh├╢ren die Einstellungen unter:\n{SettingsStore.DataDirectory}\n\n" +
-            "Hinweis: Ihre gespeicherten Screenshots im Screenshot-Ordner werden nicht gel├╢scht.",
-            "App-Daten ebenfalls l├╢schen?",
+            "Sollen auch alle App-Daten von CrispShot automatisch gelöscht werden?\n\n" +
+            $"Dazu gehören die Einstellungen unter:\n{SettingsStore.DataDirectory}\n\n" +
+            "Hinweis: Ihre gespeicherten Screenshots im Screenshot-Ordner werden nicht gelöscht.",
+            "App-Daten ebenfalls löschen?",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question,
             MessageBoxDefaultButton.Button2);
@@ -502,11 +502,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
             try
             {
                 SettingsStore.DeleteAllData();
-                dataNote = "App-Daten wurden gel├╢scht.";
+                dataNote = "App-Daten wurden gelöscht.";
             }
             catch (Exception ex)
             {
-                dataNote = "App-Daten konnten nicht vollst├ñndig gel├╢scht werden:\n" + ex.Message;
+                dataNote = "App-Daten konnten nicht vollständig gelöscht werden:\n" + ex.Message;
             }
         }
         else
@@ -517,7 +517,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         MessageBox.Show(
             "CrispShot wurde deaktiviert.\n\n" +
             $"- Autostart-Eintrag entfernt.\n- {dataNote}\n\n" +
-            "Sie k├╢nnen die CrispShot.exe jetzt manuell l├╢schen (z. B. im Downloads- oder Programmordner).",
+            "Sie können die CrispShot.exe jetzt manuell löschen (z. B. im Downloads- oder Programmordner).",
             "Deinstallation abgeschlossen",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
