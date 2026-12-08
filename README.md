@@ -59,6 +59,45 @@ CrispShot is designed for people who take screenshots often and want the process
 - **Open screenshots folder** directly from the tray menu
 - **Optional autostart** with Windows
 
+### Plugins
+CrispShot watches `%AppData%\CrispSuite\active-plugins.json` and loads every entry with `targetApp: "CrispShot"` and `enabled: true` (built-in plugins such as macOS Frame stay available as before). Entries whose `scriptOrPayload` is a JSON action appear in the editor toolbar and run without recompiling CrispShot.
+
+Supported actions:
+
+| Action | Behaviour |
+|---|---|
+| `powershell` | Saves the screenshot as a temporary PNG and runs a `.ps1` from `%AppData%\CrispSuite\plugins\<id>\`. The PNG path is passed as `{imagePath}`. A path to a new image on stdout is loaded into the editor; other text is copied to the clipboard. |
+| `process` | Runs a CLI tool and passes `{imagePath}`. Same stdout handling as `powershell`. |
+| `openUrl` | Opens a URL (tokens allowed, for example a file URL with `{imagePath}`). |
+| `copyText` | Copies configured text to the clipboard. |
+
+Placeholders available in scripts, arguments, URLs and text: `{imagePath}`, `{imageFileName}`, `{imageName}`, `{pluginDir}`, `{date}`.
+
+Example entry:
+
+```json
+{
+  "id": "my-filter",
+  "name": "My Filter",
+  "targetApp": "CrispShot",
+  "version": "1.0.0",
+  "entryType": "command",
+  "scriptOrPayload": "{\"action\":\"powershell\",\"scriptFile\":\"filter.ps1\"}",
+  "enabled": true
+}
+```
+
+The matching `%AppData%\CrispSuite\plugins\my-filter\filter.ps1` receives the image path as its first argument:
+
+```powershell
+param([string]$imagePath)
+# ... process $imagePath and save $out ...
+Write-Output $out   # load new image into the editor
+# or: Write-Output "text to copy"
+```
+
+Up to three dynamic plugins are shown directly in the editor toolbar; additional plugins are available from the **PL** button next to them. The watcher uses a 250 ms debounce and is completely idle when the manifest does not change.
+
 ### Windows Integration
 - Native **WinForms** app
 - **Per-monitor DPI awareness** (crisp on high-DPI setups)
@@ -163,6 +202,7 @@ Use the tray menu -> *Deinstallieren...*. CrispShot asks whether to remove app d
 CrispShot/
 ├── Program.cs             # App entry point, tray lifecycle, hotkey wiring
 ├── OverlayForm.cs         # Overlay UI, selection, annotations, OCR/export
+├── PluginRuntime.cs       # Built-in flags + dynamic file-based plugin host
 ├── HotkeyManager.cs       # Global hotkey registration (Win32)
 ├── HotkeySettingsForm.cs  # Settings dialog
 ├── Settings.cs            # JSON settings, autostart, migration

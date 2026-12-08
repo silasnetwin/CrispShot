@@ -36,6 +36,7 @@ CrispShot is a lightweight, tray-first Windows screenshot utility built with .NE
 |---|---|
 | `Program.cs` | Entry point, DPI setup, tray app lifecycle, capture orchestration |
 | `OverlayForm.cs` | Full-screen overlay, selection UI, annotation tools, clipboard/save/OCR actions |
+| `PluginRuntime.cs` | Built-in plugin flags and dynamic file-based plugin host (watch, parse, execute) |
 | `HotkeyManager.cs` | Global hotkey registration/unregistration via Win32 `RegisterHotKey` |
 | `HotkeySettingsForm.cs` | Settings dialog (hotkey capture, folder picker, behavior toggles) |
 | `Settings.cs` | `AppSettings` model, JSON persistence, autostart registry management, legacy migration |

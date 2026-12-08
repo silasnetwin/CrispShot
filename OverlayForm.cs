@@ -74,6 +74,7 @@ public sealed class OverlayForm : Form
     private PointF _textInputLocation;
     private bool _ocrBusy;
     private bool _uploadBusy;
+    private bool _pluginBusy;
     private System.Windows.Forms.Timer? _caretTimer;
     private bool _caretVisible = true;
     private TextAnnotation? _hoverAnnotation;
@@ -756,11 +757,14 @@ public sealed class OverlayForm : Form
         int sep = 10;
         int swatch = 22;
         int extra = 0;
+        var dynamicPlugins = CrispShotPluginRuntime.DynamicPluginsSnapshot();
         if (CrispShotPluginRuntime.MacFrameEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.StudioFrameEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.MarkdownLinkEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.QrTextExtractEnabled) extra += btn + pad;
         if (CrispShotPluginRuntime.QuickUploadEnabled) extra += btn + pad;
+        int dynamicButtons = Math.Min(dynamicPlugins.Count, 3) + (dynamicPlugins.Count > 3 ? 1 : 0);
+        if (dynamicButtons > 0) extra += dynamicButtons * (btn + pad);
         int totalW = (btn * 5) + (pad * 4) + sep + (swatch * 4 + pad * 3) + sep + (26 * 3 + pad * 2) + sep + (btn * 4) + (pad * 3) + 20 + extra + (extra > 0 ? sep : 0);
         int th = 46;
         var monitor = GetMonitorBoundsLocalForSelection();
@@ -883,7 +887,7 @@ public sealed class OverlayForm : Form
         cx = DrawActionButton(g, cx, y, btn, "📋", "Kopieren (Enter / Strg+C)", ConfirmSelection, _ui.ActionCopyBg);
         cx += pad;
 
-                if (CrispShotPluginRuntime.MacFrameEnabled || CrispShotPluginRuntime.MarkdownLinkEnabled || CrispShotPluginRuntime.QrTextExtractEnabled || CrispShotPluginRuntime.StudioFrameEnabled || CrispShotPluginRuntime.QuickUploadEnabled)
+                if (CrispShotPluginRuntime.MacFrameEnabled || CrispShotPluginRuntime.MarkdownLinkEnabled || CrispShotPluginRuntime.QrTextExtractEnabled || CrispShotPluginRuntime.StudioFrameEnabled || CrispShotPluginRuntime.QuickUploadEnabled || dynamicPlugins.Count > 0)
         {
             cx += 4;
             using var sepPen2 = new Pen(Color.FromArgb(60, 255, 255, 255));
@@ -912,7 +916,35 @@ public sealed class OverlayForm : Form
         }
         if (CrispShotPluginRuntime.QrTextExtractEnabled)
         {
-            DrawActionButton(g, cx, y, btn, "QR", "QR/Text aus Screenshot extrahieren", () => { if (!HasSelection()) return; using var bmp = RenderResult(); CrispShotPluginRuntime.TryExtractQrOrText(bmp); }, Color.FromArgb(60, 255, 180, 80));
+            cx = DrawActionButton(g, cx, y, btn, "QR", "QR/Text aus Screenshot extrahieren", () => { if (!HasSelection()) return; using var bmp = RenderResult(); CrispShotPluginRuntime.TryExtractQrOrText(bmp); }, Color.FromArgb(60, 255, 180, 80));
+            cx += pad;
+        }
+
+        if (dynamicPlugins.Count > 0)
+        {
+            int directCount = Math.Min(dynamicPlugins.Count, 3);
+            for (int i = 0; i < directCount; i++)
+            {
+                var plugin = dynamicPlugins[i];
+                string icon = DynamicPluginIcon(plugin);
+                string tooltip = _pluginBusy
+                    ? $"Plugin '{plugin.Name}' läuft..."
+                    : $"{plugin.Name} ({plugin.Action.KindLabel})";
+                cx = DrawActionButton(g, cx, y, btn, icon, tooltip,
+                    () => _ = RunDynamicPluginAsync(plugin),
+                    _pluginBusy ? _ui.ActionOcrBusyBg : DynamicPluginColor(plugin.Id));
+                cx += pad;
+            }
+
+            if (dynamicPlugins.Count > directCount)
+            {
+                string tooltip = _pluginBusy
+                    ? "Dynamische Plugins laufen..."
+                    : $"Weitere dynamische Plugins ({dynamicPlugins.Count - directCount})";
+                cx = DrawActionButton(g, cx, y, btn, "PL", tooltip,
+                    () => { if (!_pluginBusy) ShowDynamicPluginMenu(dynamicPlugins); },
+                    _pluginBusy ? _ui.ActionOcrBusyBg : Color.FromArgb(60, 140, 140, 150));
+            }
         }
 
         DrawHoverTooltip(g);
@@ -983,6 +1015,171 @@ public sealed class OverlayForm : Form
         g.DrawString(icon, font, fg, r, sf);
         _editorHits.Add(new EditorHitRegion(r, action, tooltip));
         return x + size;
+    }
+
+    private static string DynamicPluginIcon(DynamicPlugin plugin)
+    {
+        var letters = new string(plugin.Name.Where(char.IsLetterOrDigit).ToArray());
+        if (letters.Length >= 2) return letters[..2].ToUpperInvariant();
+        if (letters.Length == 1) return letters.ToUpperInvariant();
+        return "PL";
+    }
+
+    private static Color DynamicPluginColor(string id)
+    {
+        Color[] palette =
+        [
+            Color.FromArgb(60, 255, 160, 90),
+            Color.FromArgb(60, 90, 170, 255),
+            Color.FromArgb(60, 80, 200, 160),
+            Color.FromArgb(60, 180, 130, 255),
+            Color.FromArgb(60, 255, 120, 150)
+        ];
+        int index = Math.Abs(StringComparer.OrdinalIgnoreCase.GetHashCode(id)) % palette.Length;
+        return palette[index];
+    }
+
+    private void ShowDynamicPluginMenu(List<DynamicPlugin> plugins)
+    {
+        if (plugins.Count == 0) return;
+
+        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        foreach (var plugin in plugins)
+        {
+            var item = new ToolStripMenuItem($"{plugin.Name}  ·  {plugin.Action.KindLabel}")
+            {
+                Enabled = !_pluginBusy
+            };
+            var target = plugin;
+            item.Click += (_, _) => _ = RunDynamicPluginAsync(target);
+            menu.Items.Add(item);
+        }
+
+        menu.Closed += (_, _) => menu.Dispose();
+        var location = PointToClient(Cursor.Position);
+        BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                if (!IsDisposed) menu.Show(this, location);
+                else menu.Dispose();
+            }
+            catch { menu.Dispose(); }
+        }));
+    }
+
+    private async Task RunDynamicPluginAsync(DynamicPlugin plugin)
+    {
+        if (_pluginBusy || !HasSelection()) return;
+
+        CloseTextInput();
+        _pluginBusy = true;
+        Invalidate();
+
+        Bitmap? result = null;
+        try
+        {
+            result = RenderResult();
+            var pluginResult = await CrispShotPluginRuntime.RunDynamicPluginAsync(plugin, result).ConfigureAwait(true);
+
+            if (IsDisposed || Disposing) return;
+
+            switch (pluginResult.Kind)
+            {
+                case DynamicPluginResultKind.Image:
+                    if (!string.IsNullOrWhiteSpace(pluginResult.Value))
+                    {
+                        LoadImageIntoEditor(pluginResult.Value);
+                        _notify?.Invoke($"Plugin '{plugin.Name}': bearbeitetes Bild geladen.");
+                    }
+                    break;
+                case DynamicPluginResultKind.Text:
+                    if (!string.IsNullOrWhiteSpace(pluginResult.Value))
+                    {
+                        TryCopyText(pluginResult.Value);
+                        _notify?.Invoke($"Plugin '{plugin.Name}': Text in die Zwischenablage kopiert.");
+                    }
+                    break;
+                case DynamicPluginResultKind.Opened:
+                    _notify?.Invoke($"Plugin '{plugin.Name}': geöffnet.");
+                    break;
+                case DynamicPluginResultKind.Error:
+                    MessageBox.Show(this, pluginResult.Message ?? "Plugin-Fehler.", "CrispShot Plugin",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    break;
+                default:
+                    if (!string.IsNullOrWhiteSpace(pluginResult.Message))
+                        _notify?.Invoke(pluginResult.Message);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                MessageBox.Show(this, "Plugin fehlgeschlagen:\n" + ex.Message, "CrispShot Plugin",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch { }
+        }
+        finally
+        {
+            result?.Dispose();
+            _pluginBusy = false;
+            if (!IsDisposed) Invalidate();
+        }
+    }
+
+    private void LoadImageIntoEditor(string path)
+    {
+        Bitmap loaded;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var source = new Bitmap(stream);
+            loaded = new Bitmap(source);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException("Bild konnte nicht geladen werden: " + ex.Message, ex);
+        }
+
+        if (loaded.Width <= 0 || loaded.Height <= 0)
+        {
+            loaded.Dispose();
+            throw new InvalidOperationException("Das Plugin-Bild ist leer.");
+        }
+
+        var oldScreenshot = _screenshot;
+        var oldDarkened = _darkened;
+
+        _screenshot = loaded;
+        _darkened = CreateDarkened(loaded);
+
+        oldDarkened?.Dispose();
+        oldScreenshot?.Dispose();
+
+        _annotations.Clear();
+        _currentAnnotation = null;
+        _freeformPoints.Clear();
+        _hoverAnnotation = null;
+        _draggingAnnotation = null;
+        _editingAnnotationOriginal = null;
+        _mode = ClipMode.Rectangular;
+        _selection = new Rectangle(0, 0, loaded.Width, loaded.Height);
+        _hasSelectionFinalized = true;
+        _editMode = true;
+
+        Invalidate();
+    }
+
+    private static void TryCopyText(string text)
+    {
+        try { Clipboard.SetDataObject(text, copy: true); }
+        catch
+        {
+            try { Clipboard.SetText(text); } catch { }
+        }
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
