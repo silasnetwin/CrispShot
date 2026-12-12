@@ -1721,8 +1721,7 @@ public sealed class OverlayForm : Form
                 var b = ta.BoundsLocal;
                 if (b.Width <= 1 || b.Height <= 1)
                 {
-                    using var font = new Font("Segoe UI", ta.FontSize, FontStyle.Bold, GraphicsUnit.Point);
-                    Size s = TextRenderer.MeasureText(string.IsNullOrEmpty(ta.Text) ? " " : ta.Text, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+                    Size s = TextRenderUtil.MeasureTextMixed(string.IsNullOrEmpty(ta.Text) ? " " : ta.Text, ta.FontSize, FontStyle.Bold);
                     b = new RectangleF(ta.Position.X, ta.Position.Y, s.Width, s.Height);
                 }
                 b.Inflate(6, 4);
@@ -1749,24 +1748,26 @@ public sealed class OverlayForm : Form
         if (_textInput == null) return;
 
         string text = _textInput.Text ?? string.Empty;
-        string display = text.Length == 0 ? " " : text;
         float fontSize = Math.Max(12f, 12f + _activeThickness * 3f);
-        using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Point);
+        using var refFont = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Point);
         PointF p = new PointF(_textInputLocation.X, _textInputLocation.Y);
 
         // Measure text for frame/caret.
         string measureText = text.Length == 0 ? "Text eingeben..." : text;
-        Size textSize = TextRenderer.MeasureText(g, measureText, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+        Size textSize = text.Length == 0
+            ? TextRenderer.MeasureText(g, measureText, refFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix)
+            : TextRenderUtil.MeasureTextMixed(g, measureText, fontSize, FontStyle.Bold);
         int caretIndex = Math.Clamp(_textInput.SelectionStart, 0, text.Length);
         string beforeCaret = text.Substring(0, caretIndex);
         int caretX = 0;
         if (beforeCaret.Length > 0)
         {
-            Size beforeSize = TextRenderer.MeasureText(g, beforeCaret, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+            Size beforeSize = TextRenderUtil.MeasureTextMixed(g, beforeCaret, fontSize, FontStyle.Bold);
             caretX = beforeSize.Width;
         }
 
-        RectangleF frame = new RectangleF(p.X - 3, p.Y - 2, Math.Max(40, textSize.Width + 10), Math.Max(font.Height + 4, textSize.Height + 6));
+        int lineHeight = Math.Max(refFont.Height, textSize.Height);
+        RectangleF frame = new RectangleF(p.X - 3, p.Y - 2, Math.Max(40, textSize.Width + 10), Math.Max(lineHeight + 4, textSize.Height + 6));
 
         // Dashed frame
         using (var frameBg = new SolidBrush(Color.FromArgb(40, 0, 0, 0)))
@@ -1782,17 +1783,16 @@ public sealed class OverlayForm : Form
 
         if (text.Length > 0)
         {
+            Color shadow = Color.FromArgb(210, 0, 0, 0);
             for (int dx = -1; dx <= 1; dx++)
             {
                 for (int dy = -1; dy <= 1; dy++)
                 {
                     if (dx == 0 && dy == 0) continue;
-                    using var shadow = new SolidBrush(Color.FromArgb(210, 0, 0, 0));
-                    g.DrawString(text, font, shadow, p.X + dx, p.Y + dy);
+                    TextRenderUtil.DrawTextMixed(g, text, fontSize, FontStyle.Bold, shadow, new PointF(p.X + dx, p.Y + dy));
                 }
             }
-            using var fg = new SolidBrush(annColor);
-            g.DrawString(text, font, fg, p);
+            TextRenderUtil.DrawTextMixed(g, text, fontSize, FontStyle.Bold, annColor, p);
         }
         else
         {
@@ -1807,7 +1807,7 @@ public sealed class OverlayForm : Form
         {
             float cx = p.X + caretX;
             using var caretPen = new Pen(annColor, 1.5f);
-            g.DrawLine(caretPen, cx, p.Y + 1, cx, p.Y + font.Height - 1);
+            g.DrawLine(caretPen, cx, p.Y + 1, cx, p.Y + lineHeight - 1);
         }
     }
 
@@ -1836,14 +1836,30 @@ public sealed class OverlayForm : Form
             BorderStyle = BorderStyle.None,
             BackColor = textBack,
             ForeColor = textFore,
-            Font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Point),
+            Font = TextRenderUtil.CreateFontForText(existing?.Text ?? string.Empty, fontSize, FontStyle.Bold),
             Location = new Point(-10000, -10000),
             Size = new Size(1, 1),
             TabStop = false,
             AcceptsReturn = false,
             Text = existing?.Text ?? string.Empty
         };
-        _textInput.TextChanged += (_, _) => Invalidate();
+        _textInput.TextChanged += (_, _) =>
+        {
+            if (_textInput == null) return;
+            var desired = TextRenderUtil.CreateFontForText(_textInput.Text, fontSize, FontStyle.Bold);
+            if (!string.Equals(_textInput.Font?.FontFamily?.Name, desired.FontFamily?.Name, StringComparison.OrdinalIgnoreCase)
+                || _textInput.Font?.Style != desired.Style)
+            {
+                var old = _textInput.Font;
+                _textInput.Font = desired;
+                old?.Dispose();
+            }
+            else
+            {
+                desired.Dispose();
+            }
+            Invalidate();
+        };
         _textInput.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Escape)
@@ -2862,6 +2878,234 @@ internal sealed class PixelateAnnotation : Annotation
         => new Rectangle(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 }
 
+internal static class TextRenderUtil
+{
+    public static readonly string TextFontFamily = "Segoe UI";
+    public static readonly string EmojiFontFamily = "Segoe UI Emoji";
+
+    public static bool ContainsEmoji(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        var e = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+        while (e.MoveNext())
+        {
+            string el = e.GetTextElement() ?? string.Empty;
+            if (IsEmojiElement(el)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsEmojiElement(string element)
+    {
+        foreach (var rune in element.EnumerateRunes())
+        {
+            int v = rune.Value;
+            if (v == 0x200D || v == 0xFE0F || v == 0x20E3) return true;
+            if (v >= 0x1F1E6 && v <= 0x1F1FF) return true; // regional indicators (flags)
+            if (v >= 0x1F3FB && v <= 0x1F3FF) return true; // skin tones
+            if (v >= 0x2600 && v <= 0x27BF) return true;
+            if (v >= 0x2300 && v <= 0x23FF) return true;
+            if (v >= 0x2B00 && v <= 0x2BFF) return true;
+            if (v >= 0x1F000 && v <= 0x1FAFF) return true;
+            if (v >= 0x2100 && v <= 0x214F) return true;
+            if (v >= 0x3200 && v <= 0x32FF) return true;
+            if (v >= 0x3300 && v <= 0x33FF) return true;
+        }
+        if (element.Length == 1)
+        {
+            char c = element[0];
+            if ("©®‼⁉™ℹ↔↕↖↗↘↙♠♣♥♦♨♻♾⚠⚡⚽⚾⛄⛅⛎⛔⛪⛰⛱⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⭐⭕".IndexOf(c) >= 0) return true;
+        }
+        return false;
+    }
+
+    public static Font CreateFontForText(string? text, float fontSize, FontStyle style)
+    {
+        // Use Segoe UI Emoji when emoji are present so emojis render correctly (color on Win10+).
+        // Segoe UI Emoji also contains Latin glyphs so mixed text still displays.
+        bool hasEmoji = ContainsEmoji(text);
+        string family = hasEmoji ? EmojiFontFamily : TextFontFamily;
+        FontStyle useStyle = hasEmoji ? FontStyle.Regular : style;
+        try { return new Font(family, fontSize, useStyle, GraphicsUnit.Point); }
+        catch { return new Font(TextFontFamily, fontSize, style, GraphicsUnit.Point); }
+    }
+
+    private static FontStyle EmojiSafeStyle(FontStyle style)
+    {
+        // Segoe UI Emoji does not have a real bold italic style in the same way; regular renders best.
+        return FontStyle.Regular;
+    }
+
+    public static void DrawTextMixed(Graphics g, string text, float fontSize, FontStyle style, Color color, PointF location)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (!ContainsEmoji(text))
+        {
+            using var font = new Font(TextFontFamily, fontSize, style, GraphicsUnit.Point);
+            using var brush = new SolidBrush(color);
+            g.DrawString(text, font, brush, location);
+            return;
+        }
+
+        Point origin = Point.Round(location);
+        int x = origin.X;
+        int y = origin.Y;
+        using var refFont = new Font(TextFontFamily, fontSize, style, GraphicsUnit.Point);
+        using var emojiFont = new Font(EmojiFontFamily, fontSize, EmojiSafeStyle(style), GraphicsUnit.Point);
+
+        var elements = new List<string>();
+        var ee = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+        while (ee.MoveNext()) elements.Add(ee.GetTextElement() ?? string.Empty);
+
+        for (int i = 0; i < elements.Count; )
+        {
+            string el = elements[i];
+            if (string.IsNullOrEmpty(el)) { i++; continue; }
+
+            if (el == " ")
+            {
+                x += MeasureSpaceWidth(g, refFont);
+                i++;
+                continue;
+            }
+
+            bool emoji = IsEmojiElement(el);
+            if (emoji)
+            {
+                // Group contiguous emoji-related elements (handles ZWJ sequences that were split into elements)
+                string run = el;
+                int j = i + 1;
+                while (j < elements.Count)
+                {
+                    string next = elements[j];
+                    if (string.IsNullOrEmpty(next)) { j++; continue; }
+                    if (next == " " || !IsEmojiElement(next)) break;
+                    run += next;
+                    j++;
+                }
+                Size sz = TextRenderer.MeasureText(g, run, emojiFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, run, emojiFont, new Point(x, y), color,
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+                int advance = Math.Max(sz.Width, 1);
+                x += advance;
+                i = j;
+            }
+            else
+            {
+                // Batch consecutive non-emoji elements for proper kerning
+                string run = el;
+                int j = i + 1;
+                while (j < elements.Count)
+                {
+                    string next = elements[j];
+                    if (string.IsNullOrEmpty(next)) { j++; continue; }
+                    if (next == " " || IsEmojiElement(next)) break;
+                    run += next;
+                    j++;
+                }
+                Size sz = TextRenderer.MeasureText(g, run, refFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                // Use GDI+ for normal text to preserve existing look
+                using (var brush = new SolidBrush(color))
+                    g.DrawString(run, refFont, brush, new PointF(x, y));
+                x += sz.Width;
+                i = j;
+            }
+        }
+    }
+
+    public static Size MeasureTextMixed(Graphics g, string text, float fontSize, FontStyle style)
+    {
+        if (string.IsNullOrEmpty(text)) return Size.Empty;
+        if (!ContainsEmoji(text))
+        {
+            using var font = new Font(TextFontFamily, fontSize, style, GraphicsUnit.Point);
+            return TextRenderer.MeasureText(g, text, font, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        using var refFont = new Font(TextFontFamily, fontSize, style, GraphicsUnit.Point);
+        using var emojiFont = new Font(EmojiFontFamily, fontSize, EmojiSafeStyle(style), GraphicsUnit.Point);
+
+        int totalW = 0;
+        int maxH = refFont.Height;
+        var elements = new List<string>();
+        var ee = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+        while (ee.MoveNext()) elements.Add(ee.GetTextElement() ?? string.Empty);
+
+        for (int i = 0; i < elements.Count; )
+        {
+            string el = elements[i];
+            if (string.IsNullOrEmpty(el)) { i++; continue; }
+            if (el == " ")
+            {
+                totalW += MeasureSpaceWidth(g, refFont);
+                maxH = Math.Max(maxH, refFont.Height);
+                i++;
+                continue;
+            }
+
+            bool emoji = IsEmojiElement(el);
+            if (emoji)
+            {
+                string run = el;
+                int j = i + 1;
+                while (j < elements.Count)
+                {
+                    string next = elements[j];
+                    if (string.IsNullOrEmpty(next)) { j++; continue; }
+                    if (next == " " || !IsEmojiElement(next)) break;
+                    run += next;
+                    j++;
+                }
+                Size sz = TextRenderer.MeasureText(g, run, emojiFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                totalW += Math.Max(1, sz.Width);
+                maxH = Math.Max(maxH, sz.Height);
+                i = j;
+            }
+            else
+            {
+                string run = el;
+                int j = i + 1;
+                while (j < elements.Count)
+                {
+                    string next = elements[j];
+                    if (string.IsNullOrEmpty(next)) { j++; continue; }
+                    if (next == " " || IsEmojiElement(next)) break;
+                    run += next;
+                    j++;
+                }
+                Size sz = TextRenderer.MeasureText(g, run, refFont, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                totalW += sz.Width;
+                maxH = Math.Max(maxH, sz.Height);
+                i = j;
+            }
+        }
+
+        return new Size(Math.Max(1, totalW), Math.Max(1, maxH));
+    }
+
+    public static Size MeasureTextMixed(string text, float fontSize, FontStyle style)
+    {
+        using var bmp = new Bitmap(1, 1);
+        using var g = Graphics.FromImage(bmp);
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        return MeasureTextMixed(g, text, fontSize, style);
+    }
+
+    private static int MeasureSpaceWidth(Graphics g, Font font)
+    {
+        Size sp = TextRenderer.MeasureText(g, "M M", font, new Size(int.MaxValue, int.MaxValue),
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        Size mm = TextRenderer.MeasureText(g, "MM", font, new Size(int.MaxValue, int.MaxValue),
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        return Math.Max(1, sp.Width - mm.Width);
+    }
+}
+
 internal sealed class TextAnnotation : Annotation
 {
     public PointF Position;
@@ -2881,9 +3125,8 @@ internal sealed class TextAnnotation : Annotation
 
     public void RecomputeBounds()
     {
-        using var font = new Font("Segoe UI", FontSize, FontStyle.Bold, GraphicsUnit.Point);
-        // Use a large layout area; MeasureString gives needed size.
-        SizeF size = TextRenderer.MeasureText(string.IsNullOrEmpty(Text) ? " " : Text, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+        string t = string.IsNullOrEmpty(Text) ? " " : Text;
+        Size size = TextRenderUtil.MeasureTextMixed(t, FontSize, FontStyle.Bold);
         BoundsLocal = new RectangleF(Position.X, Position.Y, Math.Max(10, size.Width), Math.Max(10, size.Height));
     }
 
@@ -2891,19 +3134,18 @@ internal sealed class TextAnnotation : Annotation
     {
         if (string.IsNullOrEmpty(Text)) return;
         var p = new PointF(Position.X - offsetForFinal.X, Position.Y - offsetForFinal.Y);
-        using var font = new Font("Segoe UI", FontSize, FontStyle.Bold, GraphicsUnit.Point);
+
         // Dark outline/shadow for readability on bright and dark backgrounds.
+        Color shadow = Color.FromArgb(210, 0, 0, 0);
         for (int dx = -1; dx <= 1; dx++)
         {
             for (int dy = -1; dy <= 1; dy++)
             {
                 if (dx == 0 && dy == 0) continue;
-                using var shadow = new SolidBrush(Color.FromArgb(210, 0, 0, 0));
-                g.DrawString(Text, font, shadow, p.X + dx, p.Y + dy);
+                TextRenderUtil.DrawTextMixed(g, Text, FontSize, FontStyle.Bold, shadow, new PointF(p.X + dx, p.Y + dy));
             }
         }
-        using var fg = new SolidBrush(Color);
-        g.DrawString(Text, font, fg, p);
+        TextRenderUtil.DrawTextMixed(g, Text, FontSize, FontStyle.Bold, Color, p);
 
         // Keep bounds in sync (local coords)
         RecomputeBounds();
