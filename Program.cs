@@ -385,17 +385,25 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _updateCheckInProgress = true;
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            var update = await UpdateManager.CheckForUpdateAsync(cts.Token).ConfigureAwait(false);
+            using var checkCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            var result = await UpdateManager.CheckForUpdateAsync(checkCts.Token).ConfigureAwait(false);
 
-            if (update == null)
+            if (result.Status == UpdateManager.UpdateCheckStatus.NewerThanLatest)
             {
                 if (userInitiated)
-                    ShowMessage("CrispShot", $"Sie nutzen bereits die neueste Version (v{UpdateManager.CurrentTag()}).", MessageBoxIcon.Information);
+                    ShowMessage("CrispShot", $"Sie nutzen eine neuere Version (v{UpdateManager.CurrentDisplayVersion()}) als das aktuellste Release ({result.LatestTag}).", MessageBoxIcon.Information);
                 return;
             }
 
-            var prompt = $"Eine neue CrispShot-Version ist verfügbar: {update.Tag} (aktuell: v{UpdateManager.CurrentTag()}).\n\n" +
+            if (result.Status == UpdateManager.UpdateCheckStatus.UpToDate || result.Update is null)
+            {
+                if (userInitiated)
+                    ShowMessage("CrispShot", $"Sie nutzen bereits die neueste Version (v{UpdateManager.CurrentDisplayVersion()}).", MessageBoxIcon.Information);
+                return;
+            }
+
+            var update = result.Update;
+            var prompt = $"Eine neue CrispShot-Version ist verfügbar: {update.Tag} (aktuell: v{UpdateManager.CurrentDisplayVersion()}).\n\n" +
                          "Jetzt herunterladen und installieren?\n\n" +
                          "Ja = Update jetzt installieren\nNein = Release-Seite öffnen\nAbbrechen = Später";
 
@@ -409,7 +417,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             ShowNotification($"Update {update.Tag} wird heruntergeladen...");
-            string downloaded = await UpdateManager.DownloadUpdateAsync(update, cts.Token).ConfigureAwait(false);
+            // The download gets its own generous budget; the 25s check token must not
+            // expire while the user is reading the confirmation dialogs.
+            using var downloadCts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            string downloaded = await UpdateManager.DownloadUpdateAsync(update, downloadCts.Token).ConfigureAwait(false);
 
             DialogResult apply = ShowPrompt(
                 $"Update {update.Tag} wurde heruntergeladen.\n\nCrispShot jetzt neu starten und das Update installieren?",
