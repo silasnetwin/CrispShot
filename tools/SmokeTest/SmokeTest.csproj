@@ -12,5 +12,6 @@
     <Compile Include="Program.cs" />
     <Compile Include="..\..\UpdateManager.cs" Link="UpdateManager.cs" />
     <Compile Include="..\..\SecretProtection.cs" Link="SecretProtection.cs" />
+    <Compile Include="..\..\AppLog.cs" Link="AppLog.cs" />
   </ItemGroup>
 </Project>

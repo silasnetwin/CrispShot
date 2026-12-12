@@ -73,6 +73,16 @@ internal static class Program
         {
             TryEnablePerMonitorDpiAwareness();
             ApplicationConfiguration.Initialize();
+
+            // Log unexpected UI and background crashes instead of exiting silently.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, e) => AppLog.Error("Unhandled UI thread exception.", e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                AppLog.Error("Unhandled application exception.", e.ExceptionObject as Exception);
+
+            AppLog.Info($"CrispShot {UpdateManager.CurrentDisplayVersion()} started " +
+                $"(Windows {Environment.OSVersion.Version}, .NET {Environment.Version}, x64={Environment.Is64BitProcess}).");
+
             // Theme is applied after settings load in TrayApplicationContext, but set a sane default early.
             ApplyTheme(ThemeMode.System);
             CrispShotPluginRuntime.Start();
@@ -80,6 +90,7 @@ internal static class Program
         }
         finally
         {
+            AppLog.Info("CrispShot is shutting down.");
             try { CrispShotPluginRuntime.Stop(); } catch { }
             try { _singleInstanceMutex.ReleaseMutex(); } catch { }
             _singleInstanceMutex.Dispose();
@@ -179,6 +190,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         const uint CMD_EXIT = 6;
         const uint CMD_MAC_FRAME = 7;
         const uint CMD_MARKDOWN = 8;
+        const uint CMD_LOGS = 9;
 
         CrispShotPluginRuntime.Reload();
         string hotkey = $"\t{_settings.Hotkey.DisplayString()}";
@@ -193,6 +205,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
             new NativeTrayMenu.MenuItem(CMD_UPDATE, "Nach Updates suchen..."),
+            new NativeTrayMenu.MenuItem(CMD_LOGS, "Logordner öffnen"),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_UNINSTALL, "CrispShot deinstallieren..."),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
@@ -212,6 +225,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 break;
             case CMD_SETTINGS: ShowSettings(); break;
             case CMD_UPDATE: _ = CheckForUpdatesAsync(userInitiated: true); break;
+            case CMD_LOGS: AppLog.OpenLogFolder(); break;
             case CMD_UNINSTALL: UninstallApp(); break;
             case CMD_EXIT: ExitApp(); break;
         }
@@ -269,6 +283,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         catch (Exception ex)
         {
+            AppLog.Error("Could not start the capture overlay.", ex);
             screenshot?.Dispose();
             _overlay = null;
             MessageBox.Show("Screenshot-Overlay konnte nicht gestartet werden:\n" + ex.Message,
@@ -316,6 +331,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
             catch (Exception ex)
             {
+                AppLog.Warn("Autostart could not be updated.", ex);
                 MessageBox.Show("Autostart konnte nicht aktualisiert werden:\n" + ex.Message,
                     "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -328,6 +344,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
             catch (Exception ex)
             {
+                AppLog.Error("Settings could not be saved.", ex);
                 MessageBox.Show("Einstellungen wurden angewendet, konnten aber nicht gespeichert werden:\n" + ex.Message,
                     "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -439,6 +456,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         catch (Exception ex)
         {
+            AppLog.Error("Update check or installation failed.", ex);
             if (userInitiated)
                 ShowMessage("CrispShot - Update fehlgeschlagen", "Update konnte nicht geprüft/installiert werden:\n" + ex.Message, MessageBoxIcon.Warning);
         }

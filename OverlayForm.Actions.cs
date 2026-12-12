@@ -33,7 +33,6 @@ public sealed partial class OverlayForm
                     g.TranslateTransform(-bounds.Left, -bounds.Top);
                     g.SetClip(path);
                     g.DrawImageUnscaled(_screenshot, 0, 0);
-                    // Draw annotations in local coords, then translated by -bounds
                     foreach (var ann in _annotations)
                         ann.Draw(g, _screenshot, Point.Empty, false);
                     g.Restore(state);
@@ -68,44 +67,59 @@ public sealed partial class OverlayForm
         }
     }
 
-    private void ConfirmSelection()
+    private async Task ConfirmSelectionAsync()
     {
-        if (!HasSelection()) return;
+        if (_copyBusy || !HasSelection()) return;
+        _copyBusy = true;
         Bitmap? result = null;
         Bitmap? framed = null;
         try
         {
             result = RenderResult();
             var toCopy = result;
+            string message;
             if (CrispShotPluginRuntime.StudioFrameEnabled)
             {
                 framed = CrispShotPluginRuntime.ApplyStudioFrame(result);
                 toCopy = framed;
-                CopyToClipboardWithRetry(toCopy);
-                _notify?.Invoke("Screenshot (Studio Frame) in Zwischenablage kopiert.");
+                message = "Screenshot (Studio Frame) in Zwischenablage kopiert.";
             }
             else if (CrispShotPluginRuntime.MacFrameEnabled)
             {
                 framed = CrispShotPluginRuntime.ApplyMacFrame(result);
                 toCopy = framed;
-                CopyToClipboardWithRetry(toCopy);
-                _notify?.Invoke("Screenshot (macOS Frame) in Zwischenablage kopiert.");
+                message = "Screenshot (macOS Frame) in Zwischenablage kopiert.";
             }
             else
             {
-                CopyToClipboardWithRetry(toCopy);
-                _notify?.Invoke("Screenshot in Zwischenablage kopiert.");
+                message = "Screenshot in Zwischenablage kopiert.";
             }
+
+            bool copied = await ClipboardService.SetImageAsync(toCopy).ConfigureAwait(true);
+            if (!copied)
+            {
+                MessageBox.Show(this,
+                    "Die Zwischenablage ist gerade von einer anderen Anwendung blockiert. Bitte erneut versuchen.",
+                    "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            _notify?.Invoke(message);
+            CloseImmediately();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Kopieren fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            AppLog.Error("Copying the screenshot to the clipboard failed.", ex);
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this, "Kopieren fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
         finally
         {
             framed?.Dispose();
             result?.Dispose();
-            CloseImmediately();
+            _copyBusy = false;
         }
     }
 
@@ -142,12 +156,16 @@ public sealed partial class OverlayForm
                 toUpload = framed;
             }
 
-            using var ms = new MemoryStream();
-            toUpload.Save(ms, ImageFormat.Png);
-            byte[] pngBytes = ms.ToArray();
+            // Encode off the UI thread so large 4K captures do not freeze the overlay.
+            byte[] pngBytes = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream();
+                toUpload.Save(ms, ImageFormat.Png);
+                return ms.ToArray();
+            }).ConfigureAwait(true);
             string fileName = $"CrispShot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png";
 
-            _notify?.Invoke("Upload laeuft...");
+            _notify?.Invoke("Upload läuft...");
             var upload = await UploadService.UploadPngAsync(s, pngBytes, fileName).ConfigureAwait(true);
             if (!upload.Success)
             {
@@ -156,19 +174,22 @@ public sealed partial class OverlayForm
                 return;
             }
 
+            bool linkCopied = false;
             if (s.CopyLinkToClipboard && !string.IsNullOrWhiteSpace(upload.Url))
-            {
-                try { Clipboard.SetDataObject(upload.Url!, copy: true); } catch { try { Clipboard.SetText(upload.Url!); } catch { } }
-            }
+                linkCopied = await ClipboardService.SetTextAsync(upload.Url!).ConfigureAwait(true);
 
-            _notify?.Invoke(s.CopyLinkToClipboard
+            _notify?.Invoke(linkCopied
                 ? "Link kopiert: " + ShortUrl(upload.Url)
                 : "Upload erfolgreich: " + ShortUrl(upload.Url));
             CloseImmediately();
         }
         catch (Exception ex)
         {
-            try { MessageBox.Show(this, "Upload fehlgeschlagen:\n" + ex.Message, "CrispShot Upload", MessageBoxButtons.OK, MessageBoxIcon.Error); } catch { }
+            AppLog.Error("Quick upload failed.", ex);
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this, "Upload fehlgeschlagen:\n" + ex.Message, "CrispShot Upload", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
         finally
         {
@@ -177,7 +198,7 @@ public sealed partial class OverlayForm
             _uploadBusy = false;
             if (!IsDisposed)
             {
-                try { Invalidate(); } catch { }
+                try { Invalidate(); } catch { /* best effort */ }
             }
         }
     }
@@ -227,12 +248,19 @@ public sealed partial class OverlayForm
                 return;
             }
 
-            CopyTextToClipboardWithRetry(text);
+            if (!await ClipboardService.SetTextAsync(text).ConfigureAwait(true))
+            {
+                MessageBox.Show(this, "Der erkannte Text konnte nicht in die Zwischenablage kopiert werden.",
+                    "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             _notify?.Invoke("Text aus Screenshot in Zwischenablage kopiert.");
             CloseImmediately();
         }
         catch (Exception ex)
         {
+            AppLog.Error("OCR failed.", ex);
             if (!IsDisposed)
             {
                 MessageBox.Show(this, "OCR fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -327,45 +355,10 @@ public sealed partial class OverlayForm
         }
     }
 
-    private static void CopyTextToClipboardWithRetry(string text)
+    private async Task SaveToFileAsync()
     {
-        int[] delaysMs = [20, 30, 40, 50, 60, 70, 80, 90, 100, 100, 100, 100];
-        Exception? last = null;
-        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
-        {
-            try
-            {
-                Clipboard.SetDataObject(text, copy: true);
-                return;
-            }
-            catch (ExternalException ex)
-            {
-                last = ex;
-                try { Application.DoEvents(); } catch { }
-                Thread.Sleep(delaysMs[attempt]);
-            }
-        }
-        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
-        {
-            try
-            {
-                Clipboard.Clear();
-                Clipboard.SetText(text);
-                return;
-            }
-            catch (ExternalException ex)
-            {
-                last = ex;
-                try { Application.DoEvents(); } catch { }
-                Thread.Sleep(delaysMs[attempt]);
-            }
-        }
-        throw last ?? new ExternalException("Clipboard set failed.");
-    }
-
-    private void SaveToFile()
-    {
-        if (!HasSelection()) return;
+        if (_saveBusy || !HasSelection()) return;
+        _saveBusy = true;
         Bitmap? result = null;
         Bitmap? framed = null;
         try
@@ -382,6 +375,7 @@ public sealed partial class OverlayForm
                 framed = CrispShotPluginRuntime.ApplyMacFrame(result);
                 toSave = framed;
             }
+
             string folder = _settings.ResolveSaveFolder();
             Directory.CreateDirectory(folder);
 
@@ -394,7 +388,8 @@ public sealed partial class OverlayForm
                 i++;
             }
 
-            toSave.Save(path, ImageFormat.Png);
+            await Task.Run(() => toSave.Save(path, ImageFormat.Png)).ConfigureAwait(true);
+
             if (CrispShotPluginRuntime.MarkdownLinkEnabled)
             {
                 CrispShotPluginRuntime.CopyMarkdownLink(path);
@@ -408,72 +403,17 @@ public sealed partial class OverlayForm
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Speichern fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            AppLog.Error("Saving the screenshot failed.", ex);
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this, "Speichern fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
         finally
         {
             framed?.Dispose();
             result?.Dispose();
+            _saveBusy = false;
         }
-    }
-
-    private static void CopyToClipboardWithRetry(Bitmap bitmap)
-    {
-        // 12 attempts with increasing delay (20 ms to 100 ms).
-        int[] delaysMs = [20, 30, 40, 50, 60, 70, 80, 90, 100, 100, 100, 100];
-        Exception? last = null;
-
-        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
-        {
-            try
-            {
-                TrySetClipboardDataObject(bitmap);
-                return;
-            }
-            catch (ExternalException ex)
-            {
-                // Clipboard busy (e.g. CLIPBRD_E_CANT_OPEN) - pump messages and retry.
-                last = ex;
-                try { Application.DoEvents(); } catch { /* best effort */ }
-                Thread.Sleep(delaysMs[attempt]);
-            }
-        }
-
-        // Fallback: direct SetImage if DataObject path keeps failing.
-        for (int attempt = 0; attempt < delaysMs.Length; attempt++)
-        {
-            try
-            {
-                Clipboard.Clear();
-                Clipboard.SetImage(bitmap);
-                return;
-            }
-            catch (ExternalException ex)
-            {
-                last = ex;
-                try { Application.DoEvents(); } catch { /* best effort */ }
-                Thread.Sleep(delaysMs[attempt]);
-            }
-        }
-
-        throw last ?? new ExternalException("Clipboard set failed.");
-    }
-
-    private static void TrySetClipboardDataObject(Bitmap bitmap)
-    {
-        var data = new DataObject();
-        // Bitmap for apps that expect CF_BITMAP / DIB.
-        data.SetImage(bitmap);
-
-        // PNG for apps that prefer PNG (preserves transparency for freeform).
-        // Keep the PNG bytes/stream alive until SetDataObject(copy: true) completes.
-        using var pngEncodeStream = new MemoryStream();
-        bitmap.Save(pngEncodeStream, ImageFormat.Png);
-        byte[] pngBytes = pngEncodeStream.ToArray();
-        using var pngStream = new MemoryStream(pngBytes, writable: false);
-        data.SetData("PNG", false, pngStream);
-
-        // copy: true flushes via OleFlushClipboard(), so data survives after this form closes/disposes.
-        Clipboard.SetDataObject(data, copy: true);
     }
 }

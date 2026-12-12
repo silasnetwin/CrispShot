@@ -29,19 +29,15 @@ public sealed partial class OverlayForm
             // Resize handles (before drawing inside selection)
             if (_mode != ClipMode.Freeform)
             {
-                var handles = GetHandleRects(GetSelectionBounds());
-                for (int i = 0; i < handles.Length; i++)
+                int handle = SelectionGeometry.HitTestHandle(GetSelectionBounds(), e.Location);
+                if (handle >= 0)
                 {
-                    var hitRect = Rectangle.Inflate(handles[i], 4, 4);
-                    if (hitRect.Contains(e.Location))
-                    {
-                        CloseTextInput();
-                        _resizingSelection = true;
-                        _activeHandleIndex = i;
-                        _resizeStartSelection = GetSelectionBounds();
-                        _resizeStartMouse = e.Location;
-                        return;
-                    }
+                    CloseTextInput();
+                    _resizingSelection = true;
+                    _activeHandleIndex = handle;
+                    _resizeStartSelection = GetSelectionBounds();
+                    _resizeStartMouse = e.Location;
+                    return;
                 }
             }
 
@@ -214,15 +210,11 @@ public sealed partial class OverlayForm
             bool overHandle = false;
             if (_mode != ClipMode.Freeform)
             {
-                var handles = GetHandleRects(GetSelectionBounds());
-                for (int i = 0; i < handles.Length; i++)
+                int handle = SelectionGeometry.HitTestHandle(GetSelectionBounds(), e.Location);
+                if (handle >= 0)
                 {
-                    if (Rectangle.Inflate(handles[i], 4, 4).Contains(e.Location))
-                    {
-                        Cursor = CursorForHandle(i);
-                        overHandle = true;
-                        break;
-                    }
+                    Cursor = CursorForHandle(handle);
+                    overHandle = true;
                 }
             }
 
@@ -286,7 +278,7 @@ public sealed partial class OverlayForm
         else
         {
             var old = _selection;
-            _selection = NormalizeRect(_start, _current);
+            _selection = SelectionGeometry.Normalize(_start, _current);
             InvalidateRectUnion(old, _selection, 70);
         }
     }
@@ -355,7 +347,7 @@ public sealed partial class OverlayForm
         }
         else
         {
-            _selection = NormalizeRect(_start, _current);
+            _selection = SelectionGeometry.Normalize(_start, _current);
             Invalidate();
             if (_selection.Width > 2 && _selection.Height > 2)
             {
@@ -386,7 +378,7 @@ public sealed partial class OverlayForm
 
         if (_quickCopyMode)
         {
-            ConfirmSelection();
+            _ = ConfirmSelectionAsync();
             return;
         }
 
@@ -423,26 +415,13 @@ public sealed partial class OverlayForm
     private void ApplySelectionResize(Point mouse)
     {
         if (!_resizingSelection || _activeHandleIndex < 0) return;
-        int dx = mouse.X - _resizeStartMouse.X;
-        int dy = mouse.Y - _resizeStartMouse.Y;
-        Rectangle r = _resizeStartSelection;
-
-        switch (_activeHandleIndex)
-        {
-            case 0: r = Rectangle.FromLTRB(r.Left + dx, r.Top + dy, r.Right, r.Bottom); break; // NW
-            case 1: r = Rectangle.FromLTRB(r.Left, r.Top + dy, r.Right, r.Bottom); break;      // N
-            case 2: r = Rectangle.FromLTRB(r.Left, r.Top + dy, r.Right + dx, r.Bottom); break;  // NE
-            case 3: r = Rectangle.FromLTRB(r.Left, r.Top, r.Right + dx, r.Bottom); break;       // E
-            case 4: r = Rectangle.FromLTRB(r.Left, r.Top, r.Right + dx, r.Bottom + dy); break;  // SE
-            case 5: r = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom + dy); break;       // S
-            case 6: r = Rectangle.FromLTRB(r.Left + dx, r.Top, r.Right, r.Bottom + dy); break;  // SW
-            case 7: r = Rectangle.FromLTRB(r.Left + dx, r.Top, r.Right, r.Bottom); break;       // W
-        }
-
-        r = NormalizeRect(new Point(r.Left, r.Top), new Point(r.Right, r.Bottom));
-        r.Intersect(new Rectangle(0, 0, _screenshot.Width, _screenshot.Height));
-        if (r.Width < 10 || r.Height < 10) return;
-        _selection = r;
+        var delta = new Point(mouse.X - _resizeStartMouse.X, mouse.Y - _resizeStartMouse.Y);
+        var resized = SelectionGeometry.TryResize(
+            _resizeStartSelection,
+            _activeHandleIndex,
+            delta,
+            new Size(_screenshot.Width, _screenshot.Height));
+        if (resized is { } selection) _selection = selection;
     }
 
     private void UpdateEditorHover(Point location)

@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 
 namespace CrispShot;
@@ -21,10 +24,20 @@ internal static class UpdateManager
 
     public sealed record UpdateCheckResult(UpdateCheckStatus Status, string LatestTag, UpdateInfo? Update);
 
+    public enum AuthenticodeState { Unsigned, Valid, Invalid }
+
+    public sealed record AuthenticodeResult(AuthenticodeState State, string? Signer);
+
     /// <summary>Clean, user-facing version without commit metadata, e.g. "1.6.1".</summary>
     public static string CurrentDisplayVersion()
     {
-        string v = NormalizeTag(Application.ProductVersion ?? "0.0.0");
+        // Use CrispShot's own assembly, not the entry assembly: this also keeps
+        // the version correct in tests/tools that link this file.
+        string? informational = typeof(UpdateManager).Assembly
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        string v = NormalizeTag(informational
+            ?? typeof(UpdateManager).Assembly.GetName().Version?.ToString(3)
+            ?? "0.0.0");
         int plus = v.IndexOf('+');
         if (plus >= 0) v = v[..plus];
         int dash = v.IndexOf('-');
@@ -118,10 +131,27 @@ internal static class UpdateManager
                     throw new InvalidOperationException("Die SHA-256-Prüfsumme des Updates stimmt nicht. Der Download wurde verworfen.");
             }
 
+            // If a future release is Authenticode-signed, a broken signature is
+            // always fatal. Unsigned releases still pass because the SHA-256
+            // digest above already pins the exact bytes published on GitHub.
+            var signature = VerifyAuthenticode(tempFile);
+            switch (signature.State)
+            {
+                case AuthenticodeState.Invalid:
+                    throw new InvalidOperationException("Die Authenticode-Signatur des Updates ist ungültig. Der Download wurde verworfen.");
+                case AuthenticodeState.Valid:
+                    AppLog.Info($"Update {update.Tag} is Authenticode-signed by '{signature.Signer}'.");
+                    break;
+                default:
+                    AppLog.Warn($"Update {update.Tag} is not Authenticode-signed; SHA-256 verification only.");
+                    break;
+            }
+
             return tempFile;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn($"Update download for {update.Tag} failed.", ex);
             try { File.Delete(tempFile); } catch { }
             throw;
         }
@@ -180,7 +210,10 @@ del /q {quotedScript} >nul 2>nul
                 UseShellExecute = true
             });
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Could not open the releases page.", ex);
+        }
     }
 
     public static string ReleasesPageUrl() => $"https://github.com/{RepoOwner}/{RepoName}/releases/latest";
@@ -199,6 +232,134 @@ del /q {quotedScript} >nul 2>nul
         if (latest < current) return UpdateCheckStatus.NewerThanLatest;
         if (latest == current) return UpdateCheckStatus.UpToDate;
         return UpdateCheckStatus.UpdateAvailable;
+    }
+
+    /// <summary>
+    /// Checks the embedded Authenticode signature with WinVerifyTrust. Returns
+    /// Unsigned for files without a signature (the normal state today), Valid
+    /// for a trusted signature, and Invalid for a broken/untrusted signature.
+    /// </summary>
+    internal static AuthenticodeResult VerifyAuthenticode(string filePath)
+    {
+        // WinVerifyTrust reports TRUST_E_NOSIGNATURE for unsigned files. Check
+        // for an embedded certificate first so unsigned releases are not
+        // treated as tampered.
+        try
+        {
+#pragma warning disable SYSLIB0057 // X509CertificateLoader cannot read a signed PE file
+            using var certificate = X509Certificate.CreateFromSignedFile(filePath);
+#pragma warning restore SYSLIB0057
+        }
+        catch (CryptographicException)
+        {
+            return new AuthenticodeResult(AuthenticodeState.Unsigned, null);
+        }
+        catch (Exception ex)
+        {
+            // Fail closed: if the signature cannot be inspected, do not treat
+            // the file as a normal unsigned release.
+            AppLog.Warn("Authenticode inspection failed.", ex);
+            return new AuthenticodeResult(AuthenticodeState.Invalid, null);
+        }
+
+        IntPtr fileInfoPtr = IntPtr.Zero;
+        IntPtr trustDataPtr = IntPtr.Zero;
+        var trustData = new WinTrustData();
+        bool stateActionSet = false;
+
+        try
+        {
+            var fileInfo = new WinTrustFileInfo
+            {
+                cbStruct = Marshal.SizeOf<WinTrustFileInfo>(),
+                pcwszFilePath = filePath
+            };
+            fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());
+            Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
+
+            trustData = new WinTrustData
+            {
+                cbStruct = Marshal.SizeOf<WinTrustData>(),
+                dwUIChoice = 2,             // WTD_UI_NONE
+                fdwRevocationChecks = 0,    // WTD_REVOKE_NONE
+                dwUnionChoice = 1,          // WTD_CHOICE_FILE
+                pFile = fileInfoPtr,
+                dwStateAction = 1,          // WTD_STATEACTION_VERIFY
+                dwProvFlags = 0x1000        // WTD_CACHE_ONLY_URL_RETRIEVAL
+            };
+            trustDataPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustData>());
+            Marshal.StructureToPtr(trustData, trustDataPtr, false);
+            stateActionSet = true;
+
+            var action = WinTrustActionGenericVerifyV2;
+            int result = WinVerifyTrust(IntPtr.Zero, ref action, trustDataPtr);
+            if (result != 0)
+            {
+                AppLog.Warn($"Authenticode verification failed with 0x{result:X8}.");
+                return new AuthenticodeResult(AuthenticodeState.Invalid, null);
+            }
+
+            string? signer = null;
+            try
+            {
+#pragma warning disable SYSLIB0057 // X509CertificateLoader cannot read a signed PE file
+                using var certificate = X509Certificate.CreateFromSignedFile(filePath);
+#pragma warning restore SYSLIB0057
+                signer = certificate.Subject;
+            }
+            catch { /* signer name is only informational */ }
+
+            return new AuthenticodeResult(AuthenticodeState.Valid, signer);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Authenticode verification could not run.", ex);
+            return new AuthenticodeResult(AuthenticodeState.Unsigned, null);
+        }
+        finally
+        {
+            if (stateActionSet && trustDataPtr != IntPtr.Zero)
+            {
+                trustData.dwStateAction = 2; // WTD_STATEACTION_CLOSE
+                Marshal.StructureToPtr(trustData, trustDataPtr, false);
+                var action = WinTrustActionGenericVerifyV2;
+                try { WinVerifyTrust(IntPtr.Zero, ref action, trustDataPtr); } catch { }
+            }
+            if (trustDataPtr != IntPtr.Zero) Marshal.FreeHGlobal(trustDataPtr);
+            if (fileInfoPtr != IntPtr.Zero) Marshal.FreeHGlobal(fileInfoPtr);
+        }
+    }
+
+    private static readonly Guid WinTrustActionGenericVerifyV2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+    [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid actionId, IntPtr trustData);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustFileInfo
+    {
+        public int cbStruct;
+        public string pcwszFilePath;
+        public IntPtr hFile;
+        public IntPtr pgKnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinTrustData
+    {
+        public int cbStruct;
+        public IntPtr pPolicyCallbackData;
+        public IntPtr pSIPClientData;
+        public int dwUIChoice;
+        public int fdwRevocationChecks;
+        public int dwUnionChoice;
+        public IntPtr pFile;
+        public int dwStateAction;
+        public IntPtr hWVTStateData;
+        public IntPtr pwszURLReference;
+        public int dwProvFlags;
+        public int dwUIContext;
+        public IntPtr pSignatureSettings;
     }
 
     private static string? ParseSha256Digest(string? digest)

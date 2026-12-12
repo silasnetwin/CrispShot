@@ -186,6 +186,8 @@ public sealed partial class OverlayForm
     {
         if (_pluginBusy || !HasSelection()) return;
 
+        if (!EnsurePluginTrust(plugin)) return;
+
         CloseTextInput();
         _pluginBusy = true;
         Invalidate();
@@ -244,6 +246,46 @@ public sealed partial class OverlayForm
         }
     }
 
+    /// <summary>
+    /// Dynamic plugins can run PowerShell, start processes or open URLs. The user
+    /// must approve each plugin version once; the approval is tied to a hash of
+    /// the action and referenced files, so changed plugins are shown again.
+    /// </summary>
+    private bool EnsurePluginTrust(DynamicPlugin plugin)
+    {
+        if (PluginTrust.IsTrusted(_settings, plugin)) return true;
+
+        string detail = plugin.Action.Kind switch
+        {
+            DynamicPluginKind.PowerShell => "Skript: " + plugin.Action.Script,
+            DynamicPluginKind.Process => "Befehl: " + plugin.Action.Command + " " + plugin.Action.Arguments,
+            DynamicPluginKind.OpenUrl => "URL: " + plugin.Action.Url,
+            DynamicPluginKind.CopyText => "Text: " + plugin.Action.Text,
+            _ => ""
+        };
+        if (detail.Length > 400) detail = detail[..400] + "…";
+
+        var choice = MessageBox.Show(this,
+            $"Das Plugin \"{plugin.Name}\" möchte eine Aktion ausführen.\n\n" +
+            $"Typ: {plugin.Action.KindLabel}\n" +
+            (detail.Length > 0 ? detail + "\n" : "") +
+            $"Quelle: {plugin.PluginDir}\n\n" +
+            "Führe Plugins nur aus, wenn du ihrer Quelle vertraust. " +
+            "Die Zustimmung wird für diese Plugin-Version gespeichert.",
+            "Plugin ausführen?",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2);
+
+        if (choice != DialogResult.Yes) return false;
+
+        PluginTrust.Trust(_settings, plugin);
+        try { SettingsStore.Save(_settings); }
+        catch (Exception ex) { AppLog.Warn("Could not persist plugin trust decision.", ex); }
+        AppLog.Info($"Plugin '{plugin.Id}' was trusted by the user.");
+        return true;
+    }
+
     private void LoadImageIntoEditor(string path)
     {
         Bitmap loaded;
@@ -287,12 +329,5 @@ public sealed partial class OverlayForm
         Invalidate();
     }
 
-    private static void TryCopyText(string text)
-    {
-        try { Clipboard.SetDataObject(text, copy: true); }
-        catch
-        {
-            try { Clipboard.SetText(text); } catch { }
-        }
-    }
+    private static void TryCopyText(string text) => ClipboardService.TrySetText(text);
 }

@@ -75,6 +75,8 @@ public sealed partial class OverlayForm : Form
     private bool _ocrBusy;
     private bool _uploadBusy;
     private bool _pluginBusy;
+    private bool _copyBusy;
+    private bool _saveBusy;
     private System.Windows.Forms.Timer? _caretTimer;
     private bool _caretVisible = true;
     private TextAnnotation? _hoverAnnotation;
@@ -324,9 +326,9 @@ public sealed partial class OverlayForm : Form
         if (_editMode)
         {
             if (keyData == (Keys.Control | Keys.Z)) { Undo(); return true; }
-            if (keyData == (Keys.Control | Keys.S)) { SaveToFile(); return true; }
-            if (keyData == (Keys.Control | Keys.C)) { ConfirmSelection(); return true; }
-            if (keyData == Keys.Enter) { ConfirmSelection(); return true; }
+            if (keyData == (Keys.Control | Keys.S)) { _ = SaveToFileAsync(); return true; }
+            if (keyData == (Keys.Control | Keys.C)) { _ = ConfirmSelectionAsync(); return true; }
+            if (keyData == Keys.Enter) { _ = ConfirmSelectionAsync(); return true; }
             if (keyData == Keys.P) { _activeTool = EditorTool.Pen; Invalidate(); return true; }
             if (keyData == Keys.A) { _activeTool = EditorTool.Arrow; Invalidate(); return true; }
             if (keyData == Keys.R) { _activeTool = EditorTool.Rect; Invalidate(); return true; }

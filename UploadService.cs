@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace CrispShot;
 
@@ -112,27 +113,43 @@ internal static class UploadService
         {
             case UploadTargetType.Webhook:
                 if (string.IsNullOrWhiteSpace(s.WebhookUrl)) throw new InvalidOperationException("Webhook-URL fehlt.");
-                if (!Uri.TryCreate(s.WebhookUrl.Trim(), UriKind.Absolute, out var wu) || (wu.Scheme != Uri.UriSchemeHttp && wu.Scheme != Uri.UriSchemeHttps))
-                    throw new InvalidOperationException("Webhook-URL ist ungueltig.");
+                RequireSecureWebUrl(s.WebhookUrl, "Webhook-URL");
                 break;
             case UploadTargetType.Nextcloud:
                 if (string.IsNullOrWhiteSpace(s.NextcloudBaseUrl)) throw new InvalidOperationException("Nextcloud-URL fehlt.");
                 if (string.IsNullOrWhiteSpace(s.NextcloudUsername)) throw new InvalidOperationException("Nextcloud-Benutzername fehlt.");
                 if (string.IsNullOrWhiteSpace(s.NextcloudAppPassword)) throw new InvalidOperationException("Nextcloud App-Passwort fehlt.");
-                if (!Uri.TryCreate(s.NextcloudBaseUrl.Trim(), UriKind.Absolute, out var nu) || (nu.Scheme != Uri.UriSchemeHttp && nu.Scheme != Uri.UriSchemeHttps))
-                    throw new InvalidOperationException("Nextcloud-URL ist ungueltig.");
+                RequireSecureWebUrl(s.NextcloudBaseUrl, "Nextcloud-URL");
                 break;
             case UploadTargetType.S3Compatible:
                 if (string.IsNullOrWhiteSpace(s.S3Endpoint)) throw new InvalidOperationException("S3 Endpoint fehlt.");
                 if (string.IsNullOrWhiteSpace(s.S3Bucket)) throw new InvalidOperationException("S3 Bucket fehlt.");
                 if (string.IsNullOrWhiteSpace(s.S3AccessKey)) throw new InvalidOperationException("S3 Access Key fehlt.");
                 if (string.IsNullOrWhiteSpace(s.S3SecretKey)) throw new InvalidOperationException("S3 Secret Key fehlt.");
-                if (!Uri.TryCreate(s.S3Endpoint.Trim(), UriKind.Absolute, out var su) || (su.Scheme != Uri.UriSchemeHttp && su.Scheme != Uri.UriSchemeHttps))
-                    throw new InvalidOperationException("S3 Endpoint ist ungueltig.");
+                RequireSecureWebUrl(s.S3Endpoint, "S3 Endpoint");
                 break;
             default:
                 throw new InvalidOperationException("Unbekannter Upload-Typ.");
         }
+    }
+
+    /// <summary>
+    /// HTTPS is required for upload targets so screenshots and credentials are
+    /// never sent in clear text. Loopback addresses are allowed for local test
+    /// servers (for example a local MinIO or webhook receiver).
+    /// </summary>
+    internal static bool IsSecureUploadUri(Uri uri) =>
+        uri.Scheme == Uri.UriSchemeHttps || uri.IsLoopback;
+
+    private static void RequireSecureWebUrl(string value, string label)
+    {
+        if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            throw new InvalidOperationException($"{label} ist ungültig.");
+
+        if (!IsSecureUploadUri(uri))
+            throw new InvalidOperationException(
+                $"{label} muss mit https:// beginnen. Unverschlüsseltes http:// ist nur für localhost erlaubt.");
     }
 
     public static async Task<UploadResult> UploadPngAsync(UploadSettings settings, byte[] pngBytes, string fileName, CancellationToken ct = default)
@@ -154,9 +171,26 @@ internal static class UploadService
         }
         catch (Exception ex)
         {
-            if (settings.SaveHistory) AppendHistory(new UploadHistoryEntry { FileName = fileName, Url = "", TargetType = settings.TargetType.ToString(), Success = false, Error = ex.Message });
-            return new UploadResult { Success = false, Error = ex.Message, TargetLabel = settings.TargetType.ToString() };
+            string safeError = RedactUrls(ex.Message);
+            AppLog.Warn($"Upload to {settings.TargetType} failed ({ex.GetType().Name}): {safeError}");
+            if (settings.SaveHistory) AppendHistory(new UploadHistoryEntry { FileName = fileName, Url = "", TargetType = settings.TargetType.ToString(), Success = false, Error = safeError });
+            return new UploadResult { Success = false, Error = safeError, TargetLabel = settings.TargetType.ToString() };
         }
+    }
+
+    /// <summary>
+    /// Removes query strings and fragments from URLs in error messages. Webhook
+    /// URLs can carry tokens, and upload history/logs must not persist them.
+    /// </summary>
+    internal static string RedactUrls(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return message;
+        return Regex.Replace(message, @"https?://[^\s""'<>]+", match =>
+        {
+            return Uri.TryCreate(match.Value, UriKind.Absolute, out var uri)
+                ? $"{uri.Scheme}://{uri.Authority}/..."
+                : "<url>";
+        }, RegexOptions.IgnoreCase);
     }
 
     private static async Task<string> UploadWebhookAsync(UploadSettings s, byte[] pngBytes, string fileName, CancellationToken ct)

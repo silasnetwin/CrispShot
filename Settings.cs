@@ -75,6 +75,12 @@ public sealed class AppSettings
     public bool AutoUpdate { get; set; } = true;
     public UploadSettings Upload { get; set; } = new();
 
+    /// <summary>
+    /// Plugin id -> SHA-256 fingerprint of the action the user approved. When a
+    /// plugin changes, the fingerprint no longer matches and CrispShot asks again.
+    /// </summary>
+    public Dictionary<string, string> TrustedPlugins { get; set; } = new();
+
     public static string DefaultSaveFolder()
     {
         string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
@@ -137,6 +143,7 @@ public static class SettingsStore
                         if (!s.Hotkey.IsValid) s.Hotkey = HotkeySetting.Default();
                         if (string.IsNullOrWhiteSpace(s.SaveFolder)) s.SaveFolder = AppSettings.DefaultSaveFolder();
                         s.Upload ??= new UploadSettings();
+                        s.TrustedPlugins ??= new Dictionary<string, string>();
                         // Default to true for existing settings files that predate this field.
                         if (!doc.RootElement.TryGetProperty("AutoUpdate", out _))
                             s.AutoUpdate = true;

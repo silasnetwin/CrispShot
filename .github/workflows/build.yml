@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
@@ -23,6 +27,9 @@ jobs:
 
       - name: Build
         run: dotnet build CrispShot.csproj -c Release
+
+      - name: Unit tests
+        run: dotnet test tests/CrispShot.Tests/CrispShot.Tests.csproj -c Release
 
       - name: Smoke tests
         run: dotnet run --project tools/SmokeTest/SmokeTest.csproj -c Release

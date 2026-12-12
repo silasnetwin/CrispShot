@@ -23,15 +23,6 @@ public sealed partial class OverlayForm
         return r;
     }
 
-    private static Rectangle NormalizeRect(Point a, Point b)
-    {
-        int x = Math.Min(a.X, b.X);
-        int y = Math.Min(a.Y, b.Y);
-        int w = Math.Abs(a.X - b.X);
-        int h = Math.Abs(a.Y - b.Y);
-        return new Rectangle(x, y, w, h);
-    }
-
     private static Color EnsureOpaque(Color c)
     {
         if (c.A == 255) return c;
@@ -176,8 +167,7 @@ public sealed partial class OverlayForm
         {
             if (_textInput != null)
             {
-                if (Controls.Contains(_textInput)) Controls.Remove(_textInput);
-                _textInput.Dispose();
+                DestroyTextInput(_textInput);
                 _textInput = null;
             }
         }

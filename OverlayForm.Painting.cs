@@ -11,10 +11,17 @@ public sealed partial class OverlayForm
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        var clip = Rectangle.Intersect(e.ClipRectangle, ClientRectangle);
+        if (clip.Width <= 0 || clip.Height <= 0) return;
+
+        // Only repaint the invalidated part of the (potentially 4K) frozen
+        // screenshot. The previous implementation blitted the full virtual
+        // screen on every mouse move.
+        g.SetClip(clip);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.DrawImage(_darkened, 0, 0, _darkened.Width, _darkened.Height);
+        g.DrawImage(_darkened, clip, clip, GraphicsUnit.Pixel);
 
         // Draw bright selection region
         if (_mode == ClipMode.Freeform && _freeformPoints.Count > 1)
@@ -124,7 +131,7 @@ public sealed partial class OverlayForm
 
     private void DrawSelectionHandles(Graphics g, Rectangle r)
     {
-        _selectionHandles = GetHandleRects(r);
+        _selectionHandles = SelectionGeometry.GetHandleRects(r);
         if (_selectionHandles.Length == 0) return;
         // Only show handles in edit mode (selection finalized, user can adjust before copy)
         if (!_editMode) return;
@@ -138,30 +145,6 @@ public sealed partial class OverlayForm
             using (var stroke = new Pen(Color.FromArgb(70, 130, 220), 1.5f))
                 g.DrawEllipse(stroke, hr);
         }
-    }
-
-    private static Rectangle[] GetHandleRects(Rectangle r)
-    {
-        if (r.Width <= 0 || r.Height <= 0) return Array.Empty<Rectangle>();
-        int s = 8;
-        int hs = s / 2;
-        int mx = r.Left + r.Width / 2;
-        int my = r.Top + r.Height / 2;
-        Point[] centers =
-        [
-            new Point(r.Left, r.Top),      // 0 NW
-            new Point(mx, r.Top),           // 1 N
-            new Point(r.Right, r.Top),      // 2 NE
-            new Point(r.Right, my),         // 3 E
-            new Point(r.Right, r.Bottom),   // 4 SE
-            new Point(mx, r.Bottom),        // 5 S
-            new Point(r.Left, r.Bottom),    // 6 SW
-            new Point(r.Left, my)           // 7 W
-        ];
-        var rects = new Rectangle[centers.Length];
-        for (int i = 0; i < centers.Length; i++)
-            rects[i] = new Rectangle(centers[i].X - hs, centers[i].Y - hs, s, s);
-        return rects;
     }
 
     private static Cursor CursorForHandle(int index) => index switch

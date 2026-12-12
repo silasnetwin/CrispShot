@@ -1,0 +1,109 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, for example 1.7.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      CRISPSHOT_SIGN_PFX_BASE64: ${{ secrets.CRISPSHOT_SIGN_PFX_BASE64 }}
+      CRISPSHOT_SIGN_PASSWORD: ${{ secrets.CRISPSHOT_SIGN_PASSWORD }}
+      CRISPSHOT_SIGN_TIMESTAMP_URL: ${{ vars.CRISPSHOT_SIGN_TIMESTAMP_URL }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $version = "${{ inputs.version }}"
+          } else {
+            $version = "${{ github.ref_name }}" -replace '^v', ''
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid release version: $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build release
+        id: build
+        shell: pwsh
+        run: |
+          $requireSignature = -not [string]::IsNullOrWhiteSpace($env:CRISPSHOT_SIGN_PFX_BASE64)
+          ./tools/release.ps1 -Version "${{ steps.version.outputs.version }}" -RequireSignature:$requireSignature
+
+          $hash = (Get-Content publish/release/CrispShot.exe.sha256).Split(' ')[0]
+          $actual = (Get-FileHash publish/release/CrispShot.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $actual) { throw "Checksum mismatch." }
+
+          $signature = Get-AuthenticodeSignature publish/release/CrispShot.exe
+          $signed = $signature.Status -eq [System.Management.Automation.SignatureStatus]::Valid
+
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "signed=$($signed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          Write-Host "SHA-256: $hash"
+          Write-Host "Signed: $signed"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrispShot-${{ steps.version.outputs.version }}
+          path: |
+            publish/release/CrispShot.exe
+            publish/release/CrispShot.exe.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $tag = "v$version"
+          $hash = "${{ steps.build.outputs.sha256 }}"
+          $signed = "${{ steps.build.outputs.signed }}" -eq "true"
+
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          @(
+            "## CrispShot $version"
+            ""
+            "Self-contained Windows build (win-x64)."
+            ""
+            "**SHA-256:** ``$hash``"
+            ""
+            $(if ($signed) { "This release is Authenticode-signed." } else { "This release is unsigned. Windows SmartScreen may warn on first launch; verify the SHA-256 above." })
+          ) | Set-Content -Path $notesFile -Encoding utf8
+
+          $releaseArgs = @(
+            $tag,
+            "publish/release/CrispShot.exe",
+            "publish/release/CrispShot.exe.sha256",
+            "--title", "CrispShot v$version",
+            "--notes-file", $notesFile
+          )
+          if ("${{ github.event_name }}" -eq "push") { $releaseArgs += "--verify-tag" }
+
+          gh release create @releaseArgs

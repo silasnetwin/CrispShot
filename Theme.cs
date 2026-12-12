@@ -94,6 +94,12 @@ public sealed class UiPalette
     public Color ButtonBg { get; init; }
     public Color ButtonFg { get; init; }
     public Color ButtonBorder { get; init; }
+    public Color WindowSurface { get; init; }
+    public Color WindowHover { get; init; }
+    public Color WindowDivider { get; init; }
+    public Color AccentSolid { get; init; }
+    public Color AccentText { get; init; }
+    public Color ToggleOff { get; init; }
 
     public static UiPalette For(EffectiveTheme theme) => theme == EffectiveTheme.Light ? Light : Dark;
 
@@ -152,7 +158,13 @@ public sealed class UiPalette
         InputBorder = Color.FromArgb(80, 80, 80),
         ButtonBg = Color.FromArgb(55, 55, 58),
         ButtonFg = Color.FromArgb(242, 242, 242),
-        ButtonBorder = Color.FromArgb(90, 90, 94)
+        ButtonBorder = Color.FromArgb(90, 90, 94),
+        WindowSurface = Color.FromArgb(45, 45, 45),
+        WindowHover = Color.FromArgb(55, 55, 58),
+        WindowDivider = Color.FromArgb(80, 80, 80),
+        AccentSolid = Color.FromArgb(255, 90, 160, 255),
+        AccentText = Color.FromArgb(9, 16, 23),
+        ToggleOff = Color.FromArgb(58, 58, 62)
     };
 
     // Apple-inspired light mode: airy, neutral surfaces, soft borders, blue accent.
@@ -211,6 +223,12 @@ public sealed class UiPalette
         InputBorder = Color.FromArgb(210, 210, 215),
         ButtonBg = Color.White,
         ButtonFg = Color.FromArgb(29, 29, 31),
-        ButtonBorder = Color.FromArgb(210, 210, 215)
+        ButtonBorder = Color.FromArgb(210, 210, 215),
+        WindowSurface = Color.White,
+        WindowHover = Color.FromArgb(234, 234, 238),
+        WindowDivider = Color.FromArgb(229, 229, 234),
+        AccentSolid = Color.FromArgb(255, 0, 122, 255),
+        AccentText = Color.White,
+        ToggleOff = Color.FromArgb(210, 210, 215)
     };
 }

@@ -171,6 +171,20 @@ public sealed partial class OverlayForm
         _caretTimer.Start();
         Invalidate();
     }
+    /// <summary>
+    /// Disposes the inline text editor. WinForms controls do not own an
+    /// explicitly assigned <see cref="Control.Font"/>, so it is released here.
+    /// </summary>
+    private void DestroyTextInput(TextBox? input)
+    {
+        if (input == null) return;
+        if (Controls.Contains(input)) Controls.Remove(input);
+        Font? font = null;
+        try { font = input.Font; } catch { }
+        input.Dispose();
+        font?.Dispose();
+    }
+
     private void CommitTextInput()
     {
         if (_textInput == null) return;
@@ -181,8 +195,7 @@ public sealed partial class OverlayForm
         _caretTimer?.Dispose();
         _caretTimer = null;
         _caretVisible = true;
-        if (Controls.Contains(input)) Controls.Remove(input);
-        input.Dispose();
+        DestroyTextInput(input);
 
         if (!string.IsNullOrWhiteSpace(text))
         {
@@ -209,8 +222,7 @@ public sealed partial class OverlayForm
         _caretTimer?.Dispose();
         _caretTimer = null;
         _caretVisible = true;
-        if (Controls.Contains(input)) Controls.Remove(input);
-        input.Dispose();
+        DestroyTextInput(input);
 
         // Restore original if we were editing an existing annotation.
         if (_editingAnnotationOriginal != null)

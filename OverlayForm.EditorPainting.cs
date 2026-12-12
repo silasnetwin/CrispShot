@@ -146,11 +146,11 @@ public sealed partial class OverlayForm
                 // Undo / Save / OCR / Copy
         cx = DrawActionButton(g, cx, y, btn, "↶", "Rückgängig (Strg+Z)", Undo, _ui.ActionUndoBg);
         cx += pad;
-        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern (Strg+S)", SaveToFile, _ui.ActionSaveBg);
+        cx = DrawActionButton(g, cx, y, btn, "💾", "Speichern (Strg+S)", () => _ = SaveToFileAsync(), _ui.ActionSaveBg);
         cx += pad;
         cx = DrawActionButton(g, cx, y, btn, "OCR", "Text kopieren (OCR)", () => _ = RunOcrAsync(), _ocrBusy ? _ui.ActionOcrBusyBg : _ui.ActionOcrBg);
         cx += pad;
-        cx = DrawActionButton(g, cx, y, btn, "📋", "Kopieren (Enter / Strg+C)", ConfirmSelection, _ui.ActionCopyBg);
+        cx = DrawActionButton(g, cx, y, btn, "📋", "Kopieren (Enter / Strg+C)", () => _ = ConfirmSelectionAsync(), _ui.ActionCopyBg);
         cx += pad;
 
         if (pluginEntries.Count > 0)

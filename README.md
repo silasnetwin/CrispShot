@@ -74,12 +74,15 @@ Supported actions include:
 
 Available placeholders: `{imagePath}`, `{imageFileName}`, `{imageName}`, `{pluginDir}`, `{date}`
 
+Plugins that execute code or open a URL require your approval once. The approval is stored per plugin and covers the plugin configuration plus the referenced script/executable; changing either asks again. `openUrl` accepts only `http`/`https`; plugin scripts must live inside the plugin folder.
+
 ### Windows Integration
 - Native **WinForms** app
 - **Per-monitor DPI awareness**
 - **System tray** menu for quick access
 - **Light & dark mode** (`System` / `Light` / `Dark`)
-- **Built-in auto-updater** (GitHub releases, SHA-256 verified)
+- **Built-in auto-updater** (GitHub releases, SHA-256 verified, Authenticode-aware)
+- **Rotating local log** (`%LocalAppData%\CrispShot\logs\crispshot.log`) for Troubleshooting
 - Local settings stored in `%AppData%\CrispShot\settings.json`
 
 ## Workflow
@@ -110,12 +113,13 @@ Available placeholders: `{imagePath}`, `{imageFileName}`, `{imageName}`, `{plugi
 
 ## Installation
 
-### Option 1 — Download (recommended)
+### Option 1 - Download (recommended)
 
-1. Install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64) if it is not already present
-2. Download the latest `CrispShot.exe` from the [Releases](https://github.com/silasnetwin/CrispShot/releases) page
-3. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`)
-4. Launch it - CrispShot will appear in the system tray
+1. Download the latest `CrispShot.exe` from the [Releases](https://github.com/silasnetwin/CrispShot/releases) page
+2. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`)
+3. Launch it - CrispShot will appear in the system tray
+
+The release executable is self-contained and does not require a separate .NET installation. Releases may be Authenticode-signed; otherwise Windows SmartScreen can warn on first launch. Each release publishes its SHA-256 digest so you can verify the download.
 
 CrispShot can check for updates automatically (configurable in settings). You can also trigger update checks from the tray menu.
 
@@ -143,16 +147,29 @@ Run the smoke tests (DPAPI, settings serialization, update classification):
 dotnet run --project tools/SmokeTest/SmokeTest.csproj -c Release
 ```
 
-Publish the framework-dependent single-file executable used for releases (about 25 MB, requires the .NET 10 Desktop Runtime):
+Run the unit tests:
 
 ```powershell
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ./publish
+dotnet test tests/CrispShot.Tests/CrispShot.Tests.csproj -c Release
 ```
 
-Output:
+Build a release executable (tests, publish, optional signing, SHA-256 file):
+
+```powershell
+./tools/release.ps1 -Version 1.7.0
+```
+
+For signing, provide a code-signing certificate:
+
+```powershell
+./tools/release.ps1 -Version 1.7.0 -PfxPath C:\keys\crispshot.pfx -RequireSignature
+```
+
+Without a certificate the script produces an unsigned build and prints a warning. Output:
 
 ```text
-./publish/CrispShot.exe
+./publish/release/CrispShot.exe
+./publish/release/CrispShot.exe.sha256
 ```
 
 ## Settings
@@ -172,22 +189,44 @@ Configurable options include:
 - **Auto-update** checks
 - **Upload target** (Webhook, Nextcloud, S3-compatible; optional)
 
-Upload credentials (webhook URL/headers, Nextcloud app password, S3 secret key) are encrypted with Windows DPAPI for the current user before they are written to `settings.json`.
+Upload credentials (webhook URL/headers, Nextcloud app password, S3 secret key) are encrypted with Windows DPAPI for the current user before they are written to `settings.json`. Upload targets must use `https://`; loopback addresses are the only exception for local testing.
+
+## Logs
+
+CrispShot writes a rotating log to `%LocalAppData%\CrispShot\logs\crispshot.log` (1 MB, one backup). Open it from the tray menu via **Logordner öffnen**. The log never contains screenshot pixels or stored credentials.
 
 ## Project Structure
 
 ```text
 CrispShot/
 ├── Program.cs             # App entry point, tray lifecycle, hotkey wiring
-├── OverlayForm.cs         # Overlay UI, selection, annotations, OCR/export
-├── PluginRuntime.cs       # Built-in and dynamic file-based plugin host
+├── OverlayForm.cs         # Overlay state, window setup, keyboard shortcuts
+├── OverlayForm.Painting.cs        # Screenshot, selection and toolbar painting
+├── OverlayForm.EditorPainting.cs  # Editor toolbar and annotation rendering
+├── OverlayForm.Plugins.cs         # Plugin menu, trust prompts, plugin execution
+├── OverlayForm.Input.cs           # Mouse selection, handles, resize
+├── OverlayForm.TextEditing.cs     # Inline text annotation editor
+├── OverlayForm.Actions.cs         # Copy, save, OCR and upload actions
+├── OverlayForm.Helpers.cs         # Native interop and drawing helpers
+├── Annotations.cs         # Pen, arrow, rectangle, pixelate and text annotations
+├── PluginRuntime.cs       # Plugin lifecycle, watcher and built-in flags
+├── PluginRuntime.Dynamic.cs # Dynamic plugin parsing and execution
+├── PluginRuntime.Frames.cs  # Studio/macOS frames, Markdown link and OCR helpers
+├── PluginTrust.cs         # Plugin fingerprints, URL and path policy
 ├── HotkeyManager.cs       # Global hotkey registration (Win32)
 ├── HotkeySettingsForm.cs  # Settings dialog
+├── SettingsControls.cs    # Settings palette, buttons, toggles, fields
 ├── Settings.cs            # JSON settings, autostart, migration
 ├── SecretProtection.cs    # DPAPI encryption for stored credentials
-├── Theme.cs               # Light/dark theme palettes and system-theme resolver
-├── UpdateManager.cs       # GitHub release check + SHA-256 verified auto-updater
+├── ClipboardService.cs    # Async clipboard retries
+├── SelectionGeometry.cs   # Testable selection/resize math
+├── AppLog.cs              # Rotating log and crash logging
+├── Theme.cs               # Light/dark palettes and system-theme resolver
+├── UpdateManager.cs       # GitHub release check, SHA-256 + Authenticode updater
 ├── tools/SmokeTest/       # Dependency-free smoke tests
+├── tools/release.ps1      # Test, publish, sign, checksum
+├── tools/sign.ps1         # Authenticode signing helper
+├── tests/CrispShot.Tests/ # xUnit tests
 ├── app.ico                # Application icon
 └── assets/icon/           # Exported icon assets
 ```
