@@ -623,7 +623,7 @@ public sealed class OverlayForm : Form
             Color labelColor = active ? (_ui.Kind == EffectiveTheme.Light ? _ui.Accent : _ui.Text) : _ui.TextMuted;
             using var fg = new SolidBrush(labelColor);
             var textRect = new Rectangle(ix + iconSize + 8, r.Top, r.Width - (iconSize + 8 + padX), r.Height);
-            var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.None };
+            using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.None };
             g.DrawString(_modeLabels[i], font, fg, textRect, sf);
 
             cx += btnW[i] + gap;
@@ -756,16 +756,21 @@ public sealed class OverlayForm : Form
         int pad = 5;
         int sep = 10;
         int swatch = 22;
-        int extra = 0;
         var dynamicPlugins = DeduplicatePlugins(CrispShotPluginRuntime.DynamicPluginsSnapshot());
-        if (CrispShotPluginRuntime.MacFrameEnabled) extra += btn + pad;
-        if (CrispShotPluginRuntime.StudioFrameEnabled) extra += btn + pad;
-        if (CrispShotPluginRuntime.MarkdownLinkEnabled) extra += btn + pad;
-        if (CrispShotPluginRuntime.QrTextExtractEnabled) extra += btn + pad;
-        if (CrispShotPluginRuntime.QuickUploadEnabled) extra += btn + pad;
-        int dynamicButtons = Math.Min(dynamicPlugins.Count, 3) + (dynamicPlugins.Count > 3 ? 1 : 0);
-        if (dynamicButtons > 0) extra += dynamicButtons * (btn + pad);
-        int totalW = (btn * 5) + (pad * 4) + sep + (swatch * 4 + pad * 3) + sep + (26 * 3 + pad * 2) + sep + (btn * 4) + (pad * 3) + 20 + extra + (extra > 0 ? sep : 0);
+        // Menu-only plugins (frames, markdown, quick upload, OCR) do not get their own
+        // toolbar buttons; they are collapsed into the single "Plugins" menu button.
+        var pluginEntries = BuildPluginMenuEntries(dynamicPlugins);
+        string pluginLabel = pluginEntries.Count <= 1 ? "Plugins" : $"Plugins ({pluginEntries.Count})";
+        int pluginBtnW = pluginEntries.Count > 0 ? MeasurePluginButtonWidth(pluginLabel) : 0;
+
+        // Width of everything that is actually painted, in draw order.
+        int toolButtons = 4 + (CrispShotPluginRuntime.PrivacyBlurEnabled ? 1 : 0);
+        int totalW = toolButtons * btn + (toolButtons - 1) * pad + sep;
+        totalW += swatch * 4 + pad * 3 + sep;
+        totalW += 26 * 3 + pad * 2 + sep;
+        totalW += btn * 4 + pad * 4;
+        if (pluginEntries.Count > 0)
+            totalW += 4 + 1 + 8 + pluginBtnW + pad;
         int th = 46;
         var monitor = GetMonitorBoundsLocalForSelection();
         int margin = 10;
@@ -887,7 +892,6 @@ public sealed class OverlayForm : Form
         cx = DrawActionButton(g, cx, y, btn, "📋", "Kopieren (Enter / Strg+C)", ConfirmSelection, _ui.ActionCopyBg);
         cx += pad;
 
-                var pluginEntries = BuildPluginMenuEntries(dynamicPlugins);
         if (pluginEntries.Count > 0)
         {
             cx += 4;
@@ -895,10 +899,8 @@ public sealed class OverlayForm : Form
             g.DrawLine(sepPen2, cx, y + 4, cx, y + btn - 4);
             cx += 8;
 
-            string label = pluginEntries.Count == 1 ? "Plugins" : $"Plugins ({pluginEntries.Count})";
             string tip = _pluginBusy ? "Plugin läuft..." : "Plugins anzeigen und ausführen";
-            int btnW = Math.Max(84, TextRenderer.MeasureText(label, new Font("Segoe UI", 9f, FontStyle.Bold), new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + 28);
-            cx = DrawActionButtonWide(g, cx, y, btnW, btn, label, tip,
+            cx = DrawActionButtonWide(g, cx, y, pluginBtnW, btn, pluginLabel, tip,
                 () => { if (!_pluginBusy) ShowPluginMenu(pluginEntries); },
                 _pluginBusy ? _ui.ActionOcrBusyBg : (_ui.Kind == EffectiveTheme.Light ? Color.FromArgb(255, 242, 242, 247) : Color.FromArgb(255, 42, 42, 47)));
             cx += pad;
@@ -947,7 +949,7 @@ public sealed class OverlayForm : Form
         using var font = new Font(fontName, fontSize, fs);
         Color fgColor = active ? Color.White : _ui.ToolText;
         using var fg = new SolidBrush(fgColor);
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(icon, font, fg, r, sf);
         _editorHits.Add(new EditorHitRegion(r, () => { _activeTool = tool; Invalidate(); }, tooltip));
         return x + size;
@@ -968,10 +970,17 @@ public sealed class OverlayForm : Form
         using var font = new Font(fontName, fontSize, style);
         Color fgColor = ColorLuma(bg) > 160 ? Color.FromArgb(35, 35, 35) : Color.White;
         using var fg = new SolidBrush(fgColor);
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(icon, font, fg, r, sf);
         _editorHits.Add(new EditorHitRegion(r, action, tooltip));
         return x + size;
+    }
+
+    private static int MeasurePluginButtonWidth(string label)
+    {
+        using var font = new Font("Segoe UI", 9f, FontStyle.Bold);
+        return Math.Max(84, TextRenderer.MeasureText(
+            label, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + 28);
     }
 
     private int DrawActionButtonWide(Graphics g, int x, int y, int width, int height, string label, string tooltip, Action action, Color bgColor)
@@ -986,7 +995,7 @@ public sealed class OverlayForm : Form
         using var font = new Font("Segoe UI", 9f, FontStyle.Bold);
         Color fgColor = ColorLuma(bg) > 160 ? Color.FromArgb(35, 35, 35) : Color.FromArgb(245, 245, 247);
         using var fg = new SolidBrush(fgColor);
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(label, font, fg, r, sf);
         _editorHits.Add(new EditorHitRegion(r, action, tooltip));
         return x + width;
@@ -1067,7 +1076,26 @@ public sealed class OverlayForm : Form
         if (CrispShotPluginRuntime.QuickUploadEnabled)
             Add("builtin:quick-upload", _uploadBusy ? "Schnell-Upload läuft..." : "Schnell-Upload & Link teilen", () => _ = RunQuickUploadAsync());
         if (CrispShotPluginRuntime.QrTextExtractEnabled && !hasDynQr)
-            Add("builtin:qr-text", "QR & Text erkennen", () => { if (!HasSelection()) return; using var bmp = RenderResult(); CrispShotPluginRuntime.TryExtractQrOrText(bmp); });
+            Add("builtin:ocr-text", "Text erkennen (OCR)", async () =>
+            {
+                if (!HasSelection()) return;
+                try
+                {
+                    using var bmp = RenderResult();
+                    var text = await CrispShotPluginRuntime.TryExtractTextAsync(bmp);
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        MessageBox.Show(this, "Kein Text erkannt.", "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    try { Clipboard.SetText(text); } catch { }
+                    MessageBox.Show(this, $"Text kopiert:\n\n{text}", "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Texterkennung fehlgeschlagen: " + ex.Message, "CrispShot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            });
 
         foreach (var plugin in DeduplicatePlugins(dynamicPlugins))
         {

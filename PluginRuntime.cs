@@ -870,48 +870,70 @@ internal static class CrispShotPluginRuntime
         }
     }
 
-    public static void TryExtractQrOrText(Bitmap bmp)
+    /// <summary>
+    /// Extracts text from a screenshot with the Windows OCR engine (no bundled QR decoder).
+    /// Runs off the UI thread and returns a URL when the text contains one.
+    /// </summary>
+    public static async Task<string?> TryExtractTextAsync(Bitmap bmp)
     {
-        // Best-effort: no QR lib bundled; try to extract visible URL-like text via OCR if available, else copy file path hint.
-        // We'll try Windows OCR (WinRT) via PowerShell as a lightweight no-dep approach.
+        string temp = Path.Combine(Path.GetTempPath(), "crispshot_ocr_" + Guid.NewGuid().ToString("N") + ".png");
         try
         {
-            var temp = Path.Combine(Path.GetTempPath(), "crispshot_ocr_" + Guid.NewGuid().ToString("N") + ".png");
             bmp.Save(temp, ImageFormat.Png);
-            var ps = "(Add-Type -AssemblyName System.Runtime.WindowsRuntime) | Out-Null; " +
-                     "$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; " +
-                     "$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]; " +
-                     "$null=[Windows.Storage.StorageFile,Windows.Foundation,ContentType=WindowsRuntime]; " +
-                     "$file=[Windows.Storage.StorageFile]::GetFileFromPathAsync('" + temp.Replace("'", "''") + "').GetAwaiter().GetResult(); " +
-                     "$stream=$file.OpenAsync([Windows.Storage.FileAccessMode]::Read).GetAwaiter().GetResult(); " +
-                     "$decoder=[Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream).GetAwaiter().GetResult(); " +
-                     "$bmp=$decoder.GetSoftwareBitmapAsync().GetAwaiter().GetResult(); " +
-                     "$engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); " +
-                     "$result=$engine.RecognizeAsync($bmp).GetAwaiter().GetResult(); " +
-                     "$text=($result.Lines | ForEach-Object { $_.Text }) -join [Environment]::NewLine; " +
-                     "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Write-Output $text";
-            var psi = new ProcessStartInfo { FileName = "powershell.exe", Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "`\"") + "\"", UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
-            using var proc = Process.Start(psi);
-            if (proc == null) return;
-            var output = proc.StandardOutput.ReadToEnd().Trim();
-            proc.WaitForExit(8000);
-            try { File.Delete(temp); } catch { }
-            if (!string.IsNullOrWhiteSpace(output))
-            {
-                // prefer URL if found
-                var m = Regex.Match(output, @"https?://[^\s]+");
-                Clipboard.SetText(m.Success ? m.Value : output);
-                MessageBox.Show(m.Success ? $"Link kopiert:\n{m.Value}" : "Text aus Screenshot kopiert.", "CrispShot Plugin", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            else
-            {
-                MessageBox.Show("Kein Text/QR-Link erkannt.", "CrispShot Plugin", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
+            string output = (await RunOcrPowerShellAsync(temp).ConfigureAwait(false)).Trim();
+            if (output.Length == 0) return null;
+            var m = Regex.Match(output, @"https?://[^\s]+");
+            return m.Success ? m.Value : output;
         }
-        catch (Exception ex)
+        finally
         {
-            try { MessageBox.Show("Text-Extraktion fehlgeschlagen: " + ex.Message, "CrispShot Plugin", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
+            try { File.Delete(temp); } catch { }
         }
+    }
+
+    private static async Task<string> RunOcrPowerShellAsync(string imagePath)
+    {
+        var ps = "(Add-Type -AssemblyName System.Runtime.WindowsRuntime) | Out-Null; " +
+                 "$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; " +
+                 "$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]; " +
+                 "$null=[Windows.Storage.StorageFile,Windows.Foundation,ContentType=WindowsRuntime]; " +
+                 "$file=[Windows.Storage.StorageFile]::GetFileFromPathAsync('" + imagePath.Replace("'", "''") + "').GetAwaiter().GetResult(); " +
+                 "$stream=$file.OpenAsync([Windows.Storage.FileAccessMode]::Read).GetAwaiter().GetResult(); " +
+                 "$decoder=[Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream).GetAwaiter().GetResult(); " +
+                 "$bmp=$decoder.GetSoftwareBitmapAsync().GetAwaiter().GetResult(); " +
+                 "$engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); " +
+                 "$result=$engine.RecognizeAsync($bmp).GetAwaiter().GetResult(); " +
+                 "$text=($result.Lines | ForEach-Object { $_.Text }) -join [Environment]::NewLine; " +
+                 "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Write-Output $text";
+        var psi = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "`\"") + "\"",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8
+        };
+
+        using var proc = Process.Start(psi);
+        if (proc == null) return "";
+
+        var stdout = proc.StandardOutput.ReadToEndAsync();
+        var stderr = proc.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            await proc.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+        }
+
+        string output = await stdout.ConfigureAwait(false);
+        _ = await stderr.ConfigureAwait(false);
+        return output;
     }
 
     private static GraphicsPath RoundPath(Rectangle r, int radius)
