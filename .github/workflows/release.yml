@@ -70,7 +70,7 @@ jobs:
           Write-Host "Signed: $signed"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: CrispShot-${{ steps.version.outputs.version }}
           path: |
