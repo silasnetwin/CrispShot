@@ -140,6 +140,11 @@ public static class SettingsStore
                         // Default to true for existing settings files that predate this field.
                         if (!doc.RootElement.TryGetProperty("AutoUpdate", out _))
                             s.AutoUpdate = true;
+                        // Encrypt legacy plaintext credentials on first load.
+                        if (NeedsSecretMigration(json, s))
+                        {
+                            try { Save(s); } catch { /* keep plaintext if migration fails */ }
+                        }
                         return s;
                     }
                 }
@@ -159,6 +164,16 @@ public static class SettingsStore
             // Fall back to default on corrupt/missing settings.
         }
         return new AppSettings();
+    }
+
+    private static bool NeedsSecretMigration(string json, AppSettings settings)
+    {
+        if (json.Contains("\"dpapi:", StringComparison.Ordinal)) return false;
+        var u = settings.Upload;
+        return u != null && (!string.IsNullOrEmpty(u.WebhookUrl)
+            || !string.IsNullOrEmpty(u.WebhookHeaders)
+            || !string.IsNullOrEmpty(u.NextcloudAppPassword)
+            || !string.IsNullOrEmpty(u.S3SecretKey));
     }
 
     public static void Save(AppSettings settings)

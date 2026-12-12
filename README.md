@@ -79,7 +79,7 @@ Available placeholders: `{imagePath}`, `{imageFileName}`, `{imageName}`, `{plugi
 - **Per-monitor DPI awareness**
 - **System tray** menu for quick access
 - **Light & dark mode** (`System` / `Light` / `Dark`)
-- **Built-in auto-updater** (GitHub releases)
+- **Built-in auto-updater** (GitHub releases, SHA-256 verified)
 - Local settings stored in `%AppData%\CrispShot\settings.json`
 
 ## Workflow
@@ -112,9 +112,10 @@ Available placeholders: `{imagePath}`, `{imageFileName}`, `{imageName}`, `{plugi
 
 ### Option 1 — Download (recommended)
 
-1. Download the latest `CrispShot.exe` from the [Releases](https://github.com/silasnetwin/CrispShot/releases) page
-2. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`)
-3. Launch it — CrispShot will appear in the system tray
+1. Install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64) if it is not already present
+2. Download the latest `CrispShot.exe` from the [Releases](https://github.com/silasnetwin/CrispShot/releases) page
+3. Place it somewhere permanent (for example `C:\Tools\CrispShot\CrispShot.exe`)
+4. Launch it - CrispShot will appear in the system tray
 
 CrispShot can check for updates automatically (configurable in settings). You can also trigger update checks from the tray menu.
 
@@ -136,7 +137,13 @@ Run locally:
 dotnet run -c Release
 ```
 
-Publish a single-file executable (framework-dependent):
+Run the smoke tests (DPAPI, settings serialization, update classification):
+
+```powershell
+dotnet run --project tools/SmokeTest/SmokeTest.csproj -c Release
+```
+
+Publish the framework-dependent single-file executable used for releases (about 25 MB, requires the .NET 10 Desktop Runtime):
 
 ```powershell
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ./publish
@@ -163,6 +170,9 @@ Configurable options include:
 - **Autostart** with Windows
 - **Appearance** (`System`, `Light`, `Dark`)
 - **Auto-update** checks
+- **Upload target** (Webhook, Nextcloud, S3-compatible; optional)
+
+Upload credentials (webhook URL/headers, Nextcloud app password, S3 secret key) are encrypted with Windows DPAPI for the current user before they are written to `settings.json`.
 
 ## Project Structure
 
@@ -174,8 +184,10 @@ CrispShot/
 ├── HotkeyManager.cs       # Global hotkey registration (Win32)
 ├── HotkeySettingsForm.cs  # Settings dialog
 ├── Settings.cs            # JSON settings, autostart, migration
+├── SecretProtection.cs    # DPAPI encryption for stored credentials
 ├── Theme.cs               # Light/dark theme palettes and system-theme resolver
-├── UpdateManager.cs       # GitHub release check + auto-update installer
+├── UpdateManager.cs       # GitHub release check + SHA-256 verified auto-updater
+├── tools/SmokeTest/       # Dependency-free smoke tests
 ├── app.ico                # Application icon
 └── assets/icon/           # Exported icon assets
 ```
@@ -187,7 +199,7 @@ For implementation details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 - OCR is performed locally using `Windows.Media.Ocr`
 - Screenshots are processed on your machine
 - No telemetry
-- No cloud uploads
+- No uploads unless you configure a target; uploads go directly to the target you choose
 
 ## License
 

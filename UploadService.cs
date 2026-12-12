@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace CrispShot;
 
@@ -18,14 +19,17 @@ public sealed class UploadSettings
     public UploadTargetType TargetType { get; set; } = UploadTargetType.Webhook;
 
     // Webhook (multipart POST)
+    [JsonConverter(typeof(ProtectedStringConverter))]
     public string WebhookUrl { get; set; } = "";
     public string WebhookFieldName { get; set; } = "file";
     public string WebhookResponseUrlJsonPath { get; set; } = "url"; // dot path, or empty = use raw response text
+    [JsonConverter(typeof(ProtectedStringConverter))]
     public string WebhookHeaders { get; set; } = ""; // one per line: Name: Value
 
     // Nextcloud (WebDAV PUT + OCS share)
     public string NextcloudBaseUrl { get; set; } = ""; // e.g. https://cloud.example.com
     public string NextcloudUsername { get; set; } = "";
+    [JsonConverter(typeof(ProtectedStringConverter))]
     public string NextcloudAppPassword { get; set; } = "";
     public string NextcloudRemoteFolder { get; set; } = "CrispShot";
     public bool NextcloudCreatePublicShare { get; set; } = true;
@@ -35,6 +39,7 @@ public sealed class UploadSettings
     public string S3Region { get; set; } = "us-east-1";
     public string S3Bucket { get; set; } = "";
     public string S3AccessKey { get; set; } = "";
+    [JsonConverter(typeof(ProtectedStringConverter))]
     public string S3SecretKey { get; set; } = "";
     public string S3Prefix { get; set; } = "crispshot/";
     public string S3PublicBaseUrl { get; set; } = ""; // optional; if empty derived from endpoint/bucket

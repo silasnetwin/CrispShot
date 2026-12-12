@@ -6,7 +6,7 @@ CrispShot is a lightweight, tray-first Windows screenshot utility built with .NE
 ## Goals
 - Fast startup and low idle footprint
 - Native Windows 10/11 behavior (per-monitor DPI awareness, tray integration)
-- Local/offline processing (no telemetry, no cloud upload)
+- Local/offline processing (no telemetry; uploads only to user-configured targets)
 - Small, readable codebase
 
 ## Runtime Flow
@@ -40,11 +40,14 @@ CrispShot is a lightweight, tray-first Windows screenshot utility built with .NE
 | `HotkeyManager.cs` | Global hotkey registration/unregistration via Win32 `RegisterHotKey` |
 | `HotkeySettingsForm.cs` | Settings dialog (hotkey capture, folder picker, behavior toggles) |
 | `Settings.cs` | `AppSettings` model, JSON persistence, autostart registry management, legacy migration |
+| `SecretProtection.cs` | DPAPI encryption for upload credentials stored in settings |
+| `tools/SmokeTest` | Dependency-free checks for DPAPI and update-version logic |
 | `app.ico` | Multi-size Windows application icon |
 
 ## Settings & Persistence
 - Path: `%AppData%\CrispShot\settings.json`
 - Stored values: hotkey, save folder, autostart, quick-copy/editor preference
+- Secrets: webhook URL/headers, Nextcloud app password, and S3 secret key are encrypted with Windows DPAPI (current user) using the `dpapi:` prefix. Legacy plaintext values are re-saved encrypted on first load.
 - Migration: if the new settings file does not exist, CrispShot attempts to import `settings.json` from `%AppData%\WinShiftSClone\`.
 
 ## Native/OS Integration
@@ -56,6 +59,7 @@ CrispShot is a lightweight, tray-first Windows screenshot utility built with .NE
 ## Build & Publish
 ```powershell
 dotnet build -c Release
+dotnet run --project tools/SmokeTest/SmokeTest.csproj -c Release
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ./publish
 ```
 
