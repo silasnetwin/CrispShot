@@ -9,11 +9,18 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/silasnetwin/CrispShot/releases/latest"><img src="https://img.shields.io/github/v/release/silasnetwin/CrispShot?display_name=tag&label=Download&color=2ea44f" alt="Latest release"></a>
   <a href="https://dotnet.microsoft.com/"><img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"></a>
   <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows11&logoColor=white" alt="Windows 10/11"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2ea44f" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/OCR-Offline%20(Windows%20Media%20OCR)-0B7285" alt="Offline OCR">
   <img src="https://img.shields.io/badge/App-Tray--first-111827" alt="Tray first">
+</p>
+
+<p align="center">
+  <a href="https://silasnet.win/crispshot/">Website</a> ·
+  <a href="https://github.com/silasnetwin/CrispShot/releases/latest">Download</a> ·
+  <a href="https://github.com/silasnetwin/CrispShot/issues">Issues</a>
 </p>
 
 <p align="center">
