@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
@@ -554,3 +555,4 @@ internal static class HotkeySettingExtensions
         Key = s.Key
     };
 }
+
