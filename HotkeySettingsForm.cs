@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
@@ -665,3 +666,4 @@ public sealed class HotkeySettingsForm : Form
 
 // ---------------------------------------------------------------------------
 // Shared visual language for the settings dialog (CrispSuite Fluent).
+
