@@ -32,13 +32,13 @@
 
 ## Demo
 
-> **Add a demo here:** record a short GIF of the workflow (select area → annotate → copy/OCR) and save it as `assets/demo.gif`, then replace this note with:
->
-> ```md
-> <p align="center">
->   <img src="assets/demo.gif" alt="CrispShot demo: select an area, annotate, then copy or run OCR" width="900">
-> </p>
-> ```
+<p align="center">
+  <img src="assets/demo-editor.png" alt="CrispShot editor showing a captured region with annotation tools" width="900">
+</p>
+
+<p align="center">
+  <em>Capture a region, annotate it, then copy, save, or run OCR - all in one fast overlay.</em>
+</p>
 
 ## Why CrispShot?
 
