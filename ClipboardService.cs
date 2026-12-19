@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Runtime.InteropServices;
 
 namespace CrispShot;
@@ -137,3 +138,4 @@ internal static class ClipboardService
         Clipboard.SetDataObject(data, copy: true);
     }
 }
+
