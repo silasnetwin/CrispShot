@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 namespace CrispShot;
 
 internal static class NativeTrayMenu
@@ -121,3 +122,4 @@ internal static class NativeTrayMenu
         }
     }
 }
+
