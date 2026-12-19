@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Text;
 
 namespace CrispShot;
@@ -91,3 +92,4 @@ internal static class AppLog
         }
     }
 }
+
