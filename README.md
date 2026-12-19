@@ -30,6 +30,16 @@
 
 ---
 
+## Demo
+
+> **Add a demo here:** record a short GIF of the workflow (select area → annotate → copy/OCR) and save it as `assets/demo.gif`, then replace this note with:
+>
+> ```md
+> <p align="center">
+>   <img src="assets/demo.gif" alt="CrispShot demo: select an area, annotate, then copy or run OCR" width="900">
+> </p>
+> ```
+
 ## Why CrispShot?
 
 CrispShot is designed for people who take screenshots often and want the process to feel immediate:
