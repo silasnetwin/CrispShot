@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Runtime;
 using System.Runtime.InteropServices;
 
@@ -657,6 +658,7 @@ internal sealed class MenuOwnerWindow : NativeWindow, IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 }
+
 
 
 
