@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 namespace CrispShot;
 
 /// <summary>
@@ -97,3 +98,4 @@ internal static class SelectionGeometry
     public static Rectangle Resize(Rectangle original, int handleIndex, Point delta, Size bounds, int minimumSize = MinimumSize) =>
         TryResize(original, handleIndex, delta, bounds, minimumSize) ?? original;
 }
+
