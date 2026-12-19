@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 namespace CrispShot;
 
 /// <summary>
@@ -147,3 +148,4 @@ internal static class PluginTrust
         }
     }
 }
+
