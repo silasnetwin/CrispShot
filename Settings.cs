@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32;
@@ -242,3 +243,4 @@ public static class AutoStartManager
 
     private static string Quote(string path) => path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path;
 }
+
