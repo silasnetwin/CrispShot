@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Runtime.InteropServices;
 
 namespace CrispShot;
