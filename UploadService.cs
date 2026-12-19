@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -550,3 +551,4 @@ internal static class UploadService
         return sb.ToString();
     }
 }
+
