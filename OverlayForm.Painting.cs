@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -352,3 +353,4 @@ public sealed partial class OverlayForm
             g.DrawString(hint, font, fg, x + padX, y + padY - 1);
     }
 }
+
