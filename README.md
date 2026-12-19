@@ -33,7 +33,7 @@
 ## Demo
 
 <p align="center">
-  <img src="assets/demo-editor.png" alt="CrispShot editor showing a captured region with annotation tools" width="900">
+  <img src="assets/demo.gif" alt="CrispShot demo showing capture, annotation, and OCR workflow" width="900">
 </p>
 
 <p align="center">
