@@ -1,3 +1,4 @@
+// CrispShot - fast Windows screenshot tool
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -233,3 +234,4 @@ internal static partial class CrispShotPluginRuntime
         using var path = RoundPath(r, Math.Max(1, radius)); g.DrawPath(p, path);
     }
 }
+
